@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "twitchgiveaway",
+  "version": "${version}",
+  "name": "Twitch Giveaway",
+  "description": "Viewers type !join in Twitch chat to enter a giveaway shown in your game.",
+  "environment": "client",
+  "entrypoints": { "client": ["giveaway.TwitchGiveaway"] },
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}

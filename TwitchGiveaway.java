@@ -1,0 +1,220 @@
+package giveaway;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.resources.Identifier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import java.io.*;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+public class TwitchGiveaway implements ClientModInitializer {
+    // These two are only touched on the game thread.
+    final Set<String> entries = new LinkedHashSet<>();
+    boolean open;
+    private long endsAt; // 0 means no time limit
+    private long lastShown;
+    String channelText = "";
+    String secondsText = "60";
+    String winnerText = "";
+
+    private final Random random = new Random();
+    private volatile Socket current;
+    private volatile int session;
+
+    @Override
+    public void onInitializeClient() {
+        // Players can change this key in Options > Controls > Key Binds.
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath("twitchgiveaway", "main"));
+        KeyMapping menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.twitchgiveaway.menu", InputConstants.Type.KEYBOARD, InputConstants.KEY_G, category));
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (menuKey.consumeClick()) {
+                client.gui.setScreen(new GiveawayScreen(this));
+            }
+            tickTimer();
+        });
+
+        // Messages starting with .gw are handled here and never sent to the server.
+        ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
+            String[] p = message.trim().split("\\s+");
+            if (!p[0].equalsIgnoreCase(".gw")) return true;
+            command(p.length > 1 ? p[1].toLowerCase(Locale.ROOT) : "", p.length > 2 ? p[2] : "");
+            return false;
+        });
+    }
+
+    private void command(String action, String arg) {
+        switch (action) {
+            case "connect" -> connect(arg);
+            case "open" -> start(parseSeconds(arg));
+            case "close" -> close();
+            case "draw" -> draw();
+            case "list" -> say(entries.size() + " entries: " + String.join(", ", entries), ChatFormatting.AQUA);
+            case "disconnect" -> {
+                disconnect();
+                say("Disconnected.", ChatFormatting.GRAY);
+            }
+            default -> say("Commands: .gw connect <channel>, open [seconds], close, draw, list, disconnect", ChatFormatting.GRAY);
+        }
+    }
+
+    void connect(String name) {
+        String channel = name.trim().toLowerCase(Locale.ROOT).replace("#", "");
+        if (!channel.matches("[a-z0-9_]{1,25}")) {
+            say("Enter your Twitch channel name.", ChatFormatting.RED);
+            return;
+        }
+        channelText = channel;
+        disconnect();
+        int mine = session;
+        Thread t = new Thread(() -> listen(channel, mine), "twitch-chat");
+        t.setDaemon(true);
+        t.start();
+        say("Connecting to " + channel + "...", ChatFormatting.GRAY);
+    }
+
+    static int parseSeconds(String text) {
+        try {
+            return Math.max(0, Integer.parseInt(text.trim()));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    void start(int seconds) {
+        entries.clear();
+        winnerText = "";
+        open = true;
+        endsAt = seconds > 0 ? System.currentTimeMillis() + seconds * 1000L : 0;
+        String time = seconds > 0 ? " for " + seconds + " seconds" : "";
+        say("Giveaway OPEN" + time + "! Viewers type !join", ChatFormatting.GREEN);
+    }
+
+    void close() {
+        if (!open) return;
+        open = false;
+        say("Giveaway closed. Entries: " + entries.size(), ChatFormatting.YELLOW);
+        overlay("Giveaway closed");
+    }
+
+    long secondsLeft() {
+        return open && endsAt > 0 ? Math.max(0, (endsAt - System.currentTimeMillis() + 999) / 1000) : 0;
+    }
+
+    private void tickTimer() {
+        if (!open || endsAt == 0) return;
+        long left = secondsLeft();
+        if (left == 0) {
+            close();
+        } else if (left != lastShown) {
+            lastShown = left;
+            overlay("Giveaway: " + left + "s left, " + entries.size() + " entered");
+        }
+    }
+
+    // Each draw removes the winner, so drawing again picks someone else.
+    void draw() {
+        if (entries.isEmpty()) {
+            say("Nobody to draw from.", ChatFormatting.RED);
+            return;
+        }
+        open = false;
+        String winner = new ArrayList<>(entries).get(random.nextInt(entries.size()));
+        entries.remove(winner);
+        winnerText = winner;
+        say("*** WINNER: " + winner + " ***", ChatFormatting.GOLD);
+        overlay("WINNER: " + winner);
+    }
+
+    private void onChat(String user, String text) {
+        if (endsAt > 0 && System.currentTimeMillis() >= endsAt) close();
+        if (!open || !text.trim().equalsIgnoreCase("!join")) return;
+        if (entries.add(user)) {
+            say(user + " joined! (" + entries.size() + ")", ChatFormatting.LIGHT_PURPLE);
+            overlay(user + " joined the giveaway");
+        }
+    }
+
+    private void disconnect() {
+        session++;
+        Socket s = current;
+        if (s != null) {
+            try { s.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    // Reads Twitch chat anonymously, so no password or token is needed.
+    private void listen(String channel, int mine) {
+        while (mine == session) {
+            try (SSLSocket s = (SSLSocket) SSLSocketFactory.getDefault().createSocket("irc.chat.twitch.tv", 6697)) {
+                SSLParameters params = s.getSSLParameters();
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                s.setSSLParameters(params);
+                s.setSoTimeout(420_000);
+                current = s;
+                if (mine != session) return;
+
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                Writer out = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8);
+                send(out, "NICK justinfan" + (10000 + random.nextInt(80000)));
+                send(out, "JOIN #" + channel);
+
+                String line;
+                while (mine == session && (line = in.readLine()) != null) {
+                    if (line.startsWith("PING")) {
+                        send(out, "PONG" + line.substring(4));
+                    } else if (line.contains(" 366 ")) {
+                        game(mine, () -> say("Connected to Twitch chat!", ChatFormatting.GREEN));
+                    } else if (line.startsWith(":") && line.contains(" PRIVMSG #")) {
+                        int bang = line.indexOf('!');
+                        int colon = line.indexOf(" :");
+                        if (bang < 0 || colon < 0) continue;
+                        String user = line.substring(1, bang);
+                        String text = line.substring(colon + 2);
+                        game(mine, () -> onChat(user, text));
+                    }
+                }
+            } catch (IOException e) {
+                // Fall through and retry.
+            }
+            if (mine != session) return;
+            game(mine, () -> say("Twitch connection lost, retrying...", ChatFormatting.RED));
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    private static void send(Writer out, String line) throws IOException {
+        out.write(line + "\r\n");
+        out.flush();
+    }
+
+    private void game(int mine, Runnable r) {
+        Minecraft.getInstance().execute(() -> {
+            if (mine == session) r.run();
+        });
+    }
+
+    private static void say(String text, ChatFormatting color) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendSystemMessage(Component.literal("[Giveaway] " + text).withStyle(color));
+    }
+
+    private static void overlay(String text) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendOverlayMessage(Component.literal(text));
+    }
+}
