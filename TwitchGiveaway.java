@@ -34,6 +34,8 @@ public class TwitchGiveaway implements ClientModInitializer {
     private final Map<String, String> twitchNames = new HashMap<>();  // shown name -> Twitch user
     int mode = 2; // index into GameScreen.MODES, starts on Horse Race
     volatile boolean connected;
+    String prizeText = "";
+    int tab; // menu page
     private GameScreen pending;
 
     private final Random random = new Random();
@@ -198,7 +200,7 @@ public class TwitchGiveaway implements ClientModInitializer {
         overlay(name + " joined the giveaway");
     }
 
-    private void disconnect() {
+    void disconnect() {
         session++;
         connected = false;
         Socket s = current;
