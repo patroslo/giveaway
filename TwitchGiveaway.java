@@ -30,6 +30,8 @@ public class TwitchGiveaway implements ClientModInitializer {
     String secondsText = "60";
     String winnerText = "";
     final Map<String, String> skins = new HashMap<>(); // Twitch name -> Minecraft name
+    private final Set<String> joined = new HashSet<>();               // Twitch users already in
+    private final Map<String, String> twitchNames = new HashMap<>();  // shown name -> Twitch user
     int mode = 2; // index into GameScreen.MODES, starts on Horse Race
     volatile boolean connected;
     private GameScreen pending;
@@ -110,6 +112,8 @@ public class TwitchGiveaway implements ClientModInitializer {
     void start(int seconds) {
         entries.clear();
         skins.clear();
+        joined.clear();
+        twitchNames.clear();
         winnerText = "";
         open = true;
         endsAt = seconds > 0 ? System.currentTimeMillis() + seconds * 1000L : 0;
@@ -153,31 +157,45 @@ public class TwitchGiveaway implements ClientModInitializer {
         pending = new GameScreen(this);
     }
 
-    // Picks the winner at random and removes them, so the next draw picks someone else.
+    void cancel() {
+        open = false;
+        entries.clear();
+    }
+
+    // Picks the winner at random and ends this giveaway.
     String pickWinner() {
         open = false;
         List<String> players = new ArrayList<>(entries);
         String winner = players.get(random.nextInt(players.size()));
-        entries.remove(winner);
+        entries.clear(); // everyone has to !join again next time
         winnerText = "";
         return winner;
     }
 
     void announce(String winner) {
         winnerText = winner;
-        say("*** WINNER: " + winner + " ***", ChatFormatting.GOLD);
+        String user = twitchNames.getOrDefault(winner, winner);
+        String who = user.equalsIgnoreCase(winner) ? winner : winner + " (Twitch: " + user + ")";
+        say("*** WINNER: " + who + " ***", ChatFormatting.GOLD);
         overlay("WINNER: " + winner);
     }
 
     private void onChat(String user, String text) {
         if (endsAt > 0 && System.currentTimeMillis() >= endsAt) close();
         String[] p = text.trim().split("\\s+");
-        if (!open || !p[0].equalsIgnoreCase("!join")) return;
-        if (entries.add(user)) {
-            // "!join SomeName" uses that Minecraft player's skin.
-            skins.put(user, p.length > 1 && p[1].matches("[A-Za-z0-9_]{1,16}") ? p[1] : user);
-            overlay(user + " joined the giveaway");
-        }
+        if (!open || p.length < 2 || !p[0].equalsIgnoreCase("!join")) return;
+        if (joined.contains(user)) return; // one entry per Twitch user
+
+        // Viewers must type "!join SomeName". A plain "!join" does not count.
+        String last = p[p.length - 1].replace("@", "");
+        if (!last.matches("[A-Za-z0-9_]{1,16}")) return;
+        String name = last;
+        if (entries.stream().anyMatch(name::equalsIgnoreCase)) return; // name already taken
+
+        joined.add(user);
+        entries.add(name);
+        twitchNames.put(name, user);
+        overlay(name + " joined the giveaway");
     }
 
     private void disconnect() {
