@@ -2,6 +2,7 @@ package giveaway;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -28,6 +29,9 @@ public class TwitchGiveaway implements ClientModInitializer {
     String channelText = "";
     String secondsText = "60";
     String winnerText = "";
+    final Map<String, String> skins = new HashMap<>(); // Twitch name -> Minecraft name
+    int mode; // index into GameScreen.MODES
+    private GameScreen pending;
 
     private final Random random = new Random();
     private volatile Socket current;
@@ -46,9 +50,16 @@ public class TwitchGiveaway implements ClientModInitializer {
                 client.gui.setScreen(new GiveawayScreen(this));
             }
             tickTimer();
+            if (pending != null) {
+                client.gui.setScreen(pending);
+                pending = null;
+            }
         });
 
         // Messages starting with .gw are handled here and never sent to the server.
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("twitchgiveaway", "joins"),
+                (graphics, delta) -> Hud.draw(graphics, this));
+
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             String[] p = message.trim().split("\\s+");
             if (!p[0].equalsIgnoreCase(".gw")) return true;
@@ -97,6 +108,7 @@ public class TwitchGiveaway implements ClientModInitializer {
 
     void start(int seconds) {
         entries.clear();
+        skins.clear();
         winnerText = "";
         open = true;
         endsAt = seconds > 0 ? System.currentTimeMillis() + seconds * 1000L : 0;
@@ -126,15 +138,27 @@ public class TwitchGiveaway implements ClientModInitializer {
         }
     }
 
+    // The winner is picked at random; the game is the show that reveals it.
     // Each draw removes the winner, so drawing again picks someone else.
     void draw() {
+        if (pending != null) return;
         if (entries.isEmpty()) {
             say("Nobody to draw from.", ChatFormatting.RED);
             return;
         }
         open = false;
-        String winner = new ArrayList<>(entries).get(random.nextInt(entries.size()));
+        List<String> players = new ArrayList<>(entries);
+        String winner = players.get(random.nextInt(players.size()));
         entries.remove(winner);
+        winnerText = "";
+        if (mode == 0) {
+            announce(winner);
+        } else {
+            pending = new GameScreen(this, players, winner, mode);
+        }
+    }
+
+    void announce(String winner) {
         winnerText = winner;
         say("*** WINNER: " + winner + " ***", ChatFormatting.GOLD);
         overlay("WINNER: " + winner);
@@ -142,9 +166,11 @@ public class TwitchGiveaway implements ClientModInitializer {
 
     private void onChat(String user, String text) {
         if (endsAt > 0 && System.currentTimeMillis() >= endsAt) close();
-        if (!open || !text.trim().equalsIgnoreCase("!join")) return;
+        String[] p = text.trim().split("\\s+");
+        if (!open || !p[0].equalsIgnoreCase("!join")) return;
         if (entries.add(user)) {
-            say(user + " joined! (" + entries.size() + ")", ChatFormatting.LIGHT_PURPLE);
+            // "!join SomeName" uses that Minecraft player's skin.
+            skins.put(user, p.length > 1 && p[1].matches("[A-Za-z0-9_]{1,16}") ? p[1] : user);
             overlay(user + " joined the giveaway");
         }
     }
