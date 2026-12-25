@@ -30,7 +30,8 @@ public class TwitchGiveaway implements ClientModInitializer {
     String secondsText = "60";
     String winnerText = "";
     final Map<String, String> skins = new HashMap<>(); // Twitch name -> Minecraft name
-    int mode; // index into GameScreen.MODES
+    int mode = 2; // index into GameScreen.MODES, starts on Horse Race
+    volatile boolean connected;
     private GameScreen pending;
 
     private final Random random = new Random();
@@ -138,24 +139,28 @@ public class TwitchGiveaway implements ClientModInitializer {
         }
     }
 
-    // The winner is picked at random; the game is the show that reveals it.
-    // Each draw removes the winner, so drawing again picks someone else.
+    void startGiveaway(int seconds) {
+        start(seconds);
+        pending = new GameScreen(this);
+    }
+
+    // Opens the game screen. If entries are closed, the game begins at once.
     void draw() {
-        if (pending != null) return;
-        if (entries.isEmpty()) {
+        if (!open && entries.isEmpty()) {
             say("Nobody to draw from.", ChatFormatting.RED);
             return;
         }
+        pending = new GameScreen(this);
+    }
+
+    // Picks the winner at random and removes them, so the next draw picks someone else.
+    String pickWinner() {
         open = false;
         List<String> players = new ArrayList<>(entries);
         String winner = players.get(random.nextInt(players.size()));
         entries.remove(winner);
         winnerText = "";
-        if (mode == 0) {
-            announce(winner);
-        } else {
-            pending = new GameScreen(this, players, winner, mode);
-        }
+        return winner;
     }
 
     void announce(String winner) {
@@ -177,6 +182,7 @@ public class TwitchGiveaway implements ClientModInitializer {
 
     private void disconnect() {
         session++;
+        connected = false;
         Socket s = current;
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
@@ -204,6 +210,7 @@ public class TwitchGiveaway implements ClientModInitializer {
                     if (line.startsWith("PING")) {
                         send(out, "PONG" + line.substring(4));
                     } else if (line.contains(" 366 ")) {
+                        connected = true;
                         game(mine, () -> say("Connected to Twitch chat!", ChatFormatting.GREEN));
                     } else if (line.startsWith(":") && line.contains(" PRIVMSG #")) {
                         int bang = line.indexOf('!');
@@ -218,6 +225,7 @@ public class TwitchGiveaway implements ClientModInitializer {
                 // Fall through and retry.
             }
             if (mine != session) return;
+            connected = false;
             game(mine, () -> say("Twitch connection lost, retrying...", ChatFormatting.RED));
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
         }
