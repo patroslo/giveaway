@@ -30,7 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GiveawayScreen extends Screen {
-    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Twitch", "Text"};
+    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Chat", "Text"};
     private static final int SIDE = 84;
     private static final int TEAL = 0xFF2EE6C5;
     private static final int GREY = 0xFF8B97AA;
@@ -140,6 +140,8 @@ public class GiveawayScreen extends Screen {
             field(x, y + 52, w, 25, mod.channelText, text -> mod.channelText = text);
             button("Connect", x, y + 80, 90, () -> mod.connect(mod.channelText));
             button("Disconnect", x + 96, y + 80, 90, mod::disconnect);
+            button("Connect TikTok", x, y + 140, 120, mod.tiktok::connect);
+            button("Disconnect TikTok", x + 126, y + 140, 120, mod.tiktok::disconnect);
         }
     }
 
@@ -316,6 +318,9 @@ public class GiveawayScreen extends Screen {
         } else {
             graphics.text(font, "Your Twitch channel name", x, y + 38, GREY, false);
             graphics.text(font, "No password or token is needed.", x, y + 108, GREY, false);
+            graphics.text(font, mod.tiktok.connected ? "TikTok: connected" : "TikTok: not connected",
+                    x, y + 128, mod.tiktok.connected ? TEAL : 0xFFFF6B6B, false);
+            graphics.text(font, "Open TikFinity and connect your TikTok first.", x, y + 168, GREY, false);
         }
     }
 
@@ -416,14 +421,20 @@ class Hud {
         int w = graphics.guiWidth();
         int h = graphics.guiHeight();
 
-        // Each panel is drawn at its usual spot, then shifted to where it was dragged.
+        // Each panel is moved to where it was dragged, resized, then drawn.
+        float ls = layout.listScale;
         graphics.pose().pushMatrix();
-        graphics.pose().translate(Layout.place(layout.listX, w, 126) - (w - 130), Layout.place(layout.listY, h, 64) - 4);
+        graphics.pose().translate(Layout.place(layout.listX, w, (int) (126 * ls)), Layout.place(layout.listY, h, (int) (64 * ls)));
+        graphics.pose().scale(ls);
+        graphics.pose().translate(-(w - 130), -4);
         draw(graphics, mod);
         graphics.pose().popMatrix();
 
+        float as = layout.auctionScale;
         graphics.pose().pushMatrix();
-        graphics.pose().translate(Layout.place(layout.auctionX, w, 160) - (w / 2 - 80), Layout.place(layout.auctionY, h, 58) - 4);
+        graphics.pose().translate(Layout.place(layout.auctionX, w, (int) (160 * as)), Layout.place(layout.auctionY, h, (int) (58 * as)));
+        graphics.pose().scale(as);
+        graphics.pose().translate(-(w / 2 - 80), -4);
         drawAuction(graphics, mod.auction);
         graphics.pose().popMatrix();
 
@@ -433,7 +444,13 @@ class Hud {
             if (text.value.isEmpty()) continue;
             int x = Layout.place(text.x, w, font.width(text.value) + 4);
             int y = Layout.place(text.y, h, 12);
-            graphics.text(font, text.value, x + 2, y + 2, Layout.COLOURS[text.colour], true);
+            x = Layout.place(text.x, w, (int) ((font.width(text.value) + 4) * text.scale));
+            y = Layout.place(text.y, h, (int) (12 * text.scale));
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(x, y);
+            graphics.pose().scale(text.scale);
+            graphics.text(font, text.value, 2, 2, Layout.COLOURS[text.colour], true);
+            graphics.pose().popMatrix();
         }
     }
 
@@ -506,13 +523,13 @@ class Hud {
         int x = graphics.guiWidth() - 130;
         List<String> names = new ArrayList<>(mod.entries);
         Collections.reverse(names);
-        int shown = Math.min(names.size(), Math.max(1, (graphics.guiHeight() - 45 - Layout.place(mod.layout.listY, graphics.guiHeight(), 64)) / 18));
+        int shown = Math.min(names.size(), Math.max(1, (int) ((graphics.guiHeight() - Layout.place(mod.layout.listY, graphics.guiHeight(), (int) (64 * mod.layout.listScale))) / mod.layout.listScale - 45) / 18));
 
         graphics.fill(x, 4, x + 126, 46 + shown * 18, 0x90000000);
         String head = mod.prizeText.isEmpty() ? "Giveaway" : font.plainSubstrByWidth(mod.prizeText, 70);
         String time = mod.secondsLeft() > 0 ? mod.secondsLeft() + "s" : "open";
         graphics.text(font, head + " " + time + " (" + names.size() + ")", x + 4, 9, 0xFFFFD700, true);
-        graphics.text(font, "Type in Twitch chat:", x + 4, 21, 0xFFAAAAAA, true);
+        graphics.text(font, "Type in live chat:", x + 4, 21, 0xFFAAAAAA, true);
         graphics.text(font, "!join YourName", x + 4, 31, 0xFF55FF55, true);
         for (int i = 0; i < shown; i++) {
             String name = names.get(i);
@@ -943,6 +960,7 @@ class Layout {
         int colour;
         float x = 0.02f;
         float y;
+        float scale = 1f;
 
         Text(int number) {
             y = 0.3f + number * 0.07f;
@@ -951,6 +969,7 @@ class Layout {
 
     float listX = 0.99f, listY = 0.02f, auctionX = 0.5f, auctionY = 0.02f;
     final List<Text> texts = new ArrayList<>();
+    float listScale = 1f, auctionScale = 1f;
 
     static int place(float fraction, int screen, int size) {
         return Math.round(fraction * Math.max(0, screen - size));
@@ -966,8 +985,11 @@ class Layout {
         p.setProperty("auction", auctionX + "," + auctionY);
         for (int i = 0; i < texts.size(); i++) {
             Text t = texts.get(i);
+            p.setProperty("scale" + i, String.valueOf(t.scale));
             p.setProperty("text" + i, t.x + "," + t.y + "," + t.colour + "," + t.value);
         }
+        p.setProperty("listScale", String.valueOf(listScale));
+        p.setProperty("auctionScale", String.valueOf(auctionScale));
         try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
             p.store(out, "Twitch Giveaway layout");
         } catch (IOException ignored) {
@@ -985,6 +1007,8 @@ class Layout {
             String[] auction = p.getProperty("auction", "0.5,0.02").split(",");
             auctionX = Float.parseFloat(auction[0]);
             auctionY = Float.parseFloat(auction[1]);
+            listScale = Float.parseFloat(p.getProperty("listScale", "1"));
+            auctionScale = Float.parseFloat(p.getProperty("auctionScale", "1"));
             for (int i = 0; p.getProperty("text" + i) != null; i++) {
                 String[] part = p.getProperty("text" + i).split(",", 4);
                 Text t = new Text(i);
@@ -992,6 +1016,7 @@ class Layout {
                 t.y = Float.parseFloat(part[1]);
                 t.colour = Integer.parseInt(part[2]) % COLOURS.length;
                 t.value = part[3];
+                t.scale = Float.parseFloat(p.getProperty("scale" + i, "1"));
                 texts.add(t);
             }
         } catch (IOException | RuntimeException ignored) {
@@ -1020,6 +1045,8 @@ class MoveScreen extends Screen {
             mod.layout.listY = 0.02f;
             mod.layout.auctionX = 0.5f;
             mod.layout.auctionY = 0.02f;
+            mod.layout.listScale = 1f;
+            mod.layout.auctionScale = 1f;
         }).bounds(width / 2 + 5, height - 26, 100, 20).build());
     }
 
@@ -1028,19 +1055,49 @@ class MoveScreen extends Screen {
         Layout l = mod.layout;
         float fx = l.listX, fy = l.listY;
         int w = 126, h = 64;
+        float size = l.listScale;
         if (i == 1) {
             fx = l.auctionX;
             fy = l.auctionY;
             w = 160;
             h = 58;
+            size = l.auctionScale;
         } else if (i > 1) {
             Layout.Text t = l.texts.get(i - 2);
             fx = t.x;
             fy = t.y;
             w = font.width(t.value.isEmpty() ? "(empty text)" : t.value) + 4;
             h = 12;
+            size = t.scale;
         }
+        w = (int) (w * size);
+        h = (int) (h * size);
         return new int[] {Layout.place(fx, width, w), Layout.place(fy, height, h), w, h};
+    }
+
+    private int under(double mx, double my) {
+        for (int i = mod.layout.texts.size() + 1; i >= 0; i--) {
+            int[] b = box(i);
+            if (mx >= b[0] && mx < b[0] + b[2] && my >= b[1] && my < b[1] + b[3]) return i;
+        }
+        return -1;
+    }
+
+    // Scroll over something to make it bigger or smaller.
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        int i = under(mouseX, mouseY);
+        if (i < 0 || scrollY == 0) return false;
+        Layout l = mod.layout;
+        float step = scrollY > 0 ? 0.1f : -0.1f;
+        if (i == 0) l.listScale = resize(l.listScale, step);
+        else if (i == 1) l.auctionScale = resize(l.auctionScale, step);
+        else l.texts.get(i - 2).scale = resize(l.texts.get(i - 2).scale, step);
+        return true;
+    }
+
+    private static float resize(float size, float step) {
+        return Math.max(0.5f, Math.min(4f, size + step));
     }
 
     @Override
@@ -1093,9 +1150,14 @@ class MoveScreen extends Screen {
             String label = i == 0 ? "Giveaway list" : i == 1 ? "Auction" : mod.layout.texts.get(i - 2).value;
             if (label.isEmpty()) label = "(empty text)";
             int colour = i > 1 ? Layout.COLOURS[mod.layout.texts.get(i - 2).colour] : 0xFFFFFFFF;
-            graphics.text(font, label, b[0] + 2, b[1] + 2, colour, true);
+            float size = i == 0 ? mod.layout.listScale : i == 1 ? mod.layout.auctionScale : mod.layout.texts.get(i - 2).scale;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(b[0], b[1]);
+            graphics.pose().scale(size);
+            graphics.text(font, label, 2, 2, colour, true);
+            graphics.pose().popMatrix();
         }
-        String help = "Drag things where you want them";
+        String help = "Drag to move, scroll to resize";
         graphics.text(font, help, width / 2 - font.width(help) / 2, height - 40, 0xFF2EE6C5, true);
     }
 

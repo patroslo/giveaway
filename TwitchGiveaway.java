@@ -40,6 +40,7 @@ public class TwitchGiveaway implements ClientModInitializer {
     int tab; // menu page
     final Auction auction = new Auction();
     final Layout layout = new Layout();
+    final TikTok tiktok = new TikTok(this::onChat);
     String auctionSeconds = "60";
     String minimumBid = "";
     private GameScreen pending;
@@ -194,12 +195,12 @@ public class TwitchGiveaway implements ClientModInitializer {
     void announce(String winner) {
         winnerText = winner;
         String user = twitchNames.getOrDefault(winner, winner);
-        String who = user.equalsIgnoreCase(winner) ? winner : winner + " (Twitch: " + user + ")";
+        String who = user.equalsIgnoreCase(winner) ? winner : winner + " (chat: " + user + ")";
         say("*** WINNER: " + who + " ***", ChatFormatting.GOLD);
         overlay("WINNER: " + winner);
     }
 
-    private void onChat(String user, String text) {
+    void onChat(String user, String text) {
         if (endsAt > 0 && System.currentTimeMillis() >= endsAt) close();
         String[] p = text.trim().split("\\s+");
         if (!open || p.length < 2 || !p[0].equalsIgnoreCase("!join")) return;
@@ -401,5 +402,87 @@ class Auction {
         if (player != null) {
             player.sendSystemMessage(Component.literal("[Auction] " + result).withStyle(ChatFormatting.GOLD));
         }
+    }
+}
+
+// TikTok LIVE chat, passed on by the TikFinity desktop app running on this PC.
+class TikTok implements java.net.http.WebSocket.Listener {
+    private final java.util.function.BiConsumer<String, String> chat;
+    private final StringBuilder buffer = new StringBuilder();
+    private java.net.http.WebSocket socket;
+    volatile boolean connected;
+
+    TikTok(java.util.function.BiConsumer<String, String> chat) {
+        this.chat = chat;
+    }
+
+    void connect() {
+        disconnect();
+        java.net.http.HttpClient.newHttpClient().newWebSocketBuilder()
+                .buildAsync(java.net.URI.create("ws://127.0.0.1:21213/"), this)
+                .whenComplete((opened, error) -> Minecraft.getInstance().execute(() -> {
+                    if (error != null) {
+                        say("Could not reach TikFinity. Is the desktop app open?");
+                    } else {
+                        socket = opened;
+                        connected = true;
+                        say("Connected to TikFinity!");
+                    }
+                }));
+    }
+
+    void disconnect() {
+        if (socket != null) socket.abort();
+        socket = null;
+        connected = false;
+    }
+
+    @Override
+    public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket ws, CharSequence data, boolean last) {
+        buffer.append(data);
+        if (last) {
+            String message = buffer.toString();
+            buffer.setLength(0);
+            read(message);
+        }
+        ws.request(1);
+        return null;
+    }
+
+    private void read(String message) {
+        try {
+            var json = com.google.gson.JsonParser.parseString(message).getAsJsonObject();
+            if (!json.get("event").getAsString().equals("chat")) return;
+            var data = json.getAsJsonObject("data");
+            String user = data.get("uniqueId").getAsString() + " on TikTok";
+            String text = data.get("comment").getAsString();
+            Minecraft.getInstance().execute(() -> chat.accept(user, text));
+        } catch (RuntimeException ignored) {
+            // Not a chat message.
+        }
+    }
+
+    @Override
+    public java.util.concurrent.CompletionStage<?> onClose(java.net.http.WebSocket ws, int code, String reason) {
+        lost(ws);
+        return null;
+    }
+
+    @Override
+    public void onError(java.net.http.WebSocket ws, Throwable error) {
+        lost(ws);
+    }
+
+    private void lost(java.net.http.WebSocket ws) {
+        Minecraft.getInstance().execute(() -> {
+            if (ws != socket) return;
+            connected = false;
+            say("TikTok connection lost. Press Connect TikTok again.");
+        });
+    }
+
+    private static void say(String text) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendSystemMessage(Component.literal("[Giveaway] " + text));
     }
 }
