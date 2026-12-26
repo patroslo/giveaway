@@ -14,115 +14,252 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import java.util.ArrayList;
 import java.util.List;
 
 public class GiveawayScreen extends Screen {
+    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Twitch"};
+    private static final int SIDE = 84;
+    private static final int TEAL = 0xFF2EE6C5;
+    private static final int GREY = 0xFF8B97AA;
     private final TwitchGiveaway mod;
-    private EditBox channel;
-    private EditBox seconds;
-    private Button modeButton;
+    private Button mainButton;
 
     public GiveawayScreen(TwitchGiveaway mod) {
         super(Component.literal("Twitch Giveaway"));
         this.mod = mod;
     }
 
-    private int left() { return width / 2 - 120; }
-    private int top() { return Math.max(2, height / 2 - 118); }
+    private int px() { return 0; }
+    private int py() { return 0; }
+    private int left() { return px() + SIDE + 8; }
+    private int wide() { return width - SIDE - 16; }
+    private int column() { return wide() / 3; }
+    private int rowHeight() { return (height - 46) / 2; }
+    // How much the game pictures can grow and still fit.
+    private float zoom() { return Math.min((column() - 6) / 80f, (rowHeight() - 28) / 44f); }
 
     @Override
     protected void init() {
-        int x = left() + 10;
-        int y = top();
+        mainButton = null;
+        int x = left();
+        int y = py();
+        int w = wide();
+        for (int i = 0; i < TABS.length; i++) {
+            int tab = i;
+            button(TABS[i], px() + 6, y + 30 + i * 24, SIDE - 12, () -> {
+                mod.tab = tab;
+                rebuildWidgets();
+            });
+        }
+        button("Done", px() + 6, height - 26, SIDE - 12, this::onClose);
 
-        channel = new EditBox(font, x, y + 42, 144, 18, Component.literal("Twitch channel"));
-        channel.setMaxLength(25);
-        channel.setValue(mod.channelText);
-        channel.setResponder(text -> mod.channelText = text);
-        addRenderableWidget(channel);
-        button("Connect", x + 150, y + 41, 70, () -> mod.connect(channel.getValue()));
-
-        button("<", x, y + 76, 20, () -> changeMode(-1));
-        modeButton = Button.builder(modeLabel(), b -> changeMode(1)).bounds(x + 24, y + 76, 172, 20).build();
-        addRenderableWidget(modeButton);
-        button(">", x + 200, y + 76, 20, () -> changeMode(1));
-
-        seconds = new EditBox(font, x, y + 112, 60, 18, Component.literal("Seconds"));
-        seconds.setMaxLength(5);
-        seconds.setValue(mod.secondsText);
-        seconds.setResponder(text -> mod.secondsText = text);
-        addRenderableWidget(seconds);
-        button("30s", x + 66, y + 111, 48, () -> seconds.setValue("30"));
-        button("1 min", x + 119, y + 111, 48, () -> seconds.setValue("60"));
-        button("2 min", x + 172, y + 111, 48, () -> seconds.setValue("120"));
-
-        button(mod.open ? "OPEN THE LOBBY" : "START GIVEAWAY", x, y + 137, 220, () -> {
-            if (mod.open) mod.draw();
-            else mod.startGiveaway(TwitchGiveaway.parseSeconds(seconds.getValue()));
-        });
-        button("Play again with players left", x, y + 160, 220, mod::draw);
+        if (mod.tab == 0) {
+            field(x, y + 100, w, 40, mod.prizeText, text -> mod.prizeText = text);
+            EditBox seconds = field(x, y + 138, 60, 5, mod.secondsText, text -> mod.secondsText = text);
+            button("30s", x + 66, y + 138, 44, () -> seconds.setValue("30"));
+            button("1 min", x + 114, y + 138, 44, () -> seconds.setValue("60"));
+            button("2 min", x + 162, y + 138, 44, () -> seconds.setValue("120"));
+            mainButton = Button.builder(mainLabel(), b -> {
+                if (mod.open || !mod.entries.isEmpty()) mod.draw();
+                else mod.startGiveaway(TwitchGiveaway.parseSeconds(seconds.getValue()));
+            }).bounds(x, y + 166, w - 66, 24).build();
+            addRenderableWidget(mainButton);
+            addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> mod.cancel())
+                    .bounds(x + w - 60, y + 166, 60, 24).build());
+        } else if (mod.tab == 1) {
+            for (int i = 0; i < GameScreen.MODES.length; i++) {
+                int mode = i;
+                String name = GameScreen.MODES[i];
+                button(mod.mode == i ? "> " + name + " <" : name,
+                        x + (i % 3) * column(), 40 + (i / 3) * rowHeight() + (int) (44 * zoom()), column() - 6, () -> {
+                            mod.mode = mode;
+                            rebuildWidgets();
+                        });
+            }
+        } else if (mod.tab == 2) {
+            for (int i = 0; i < Auction.ITEMS.length; i++) {
+                int item = i;
+                button(mod.auction.item == i ? "> Picked <" : "Pick", x + i * column(), y + 76, column() - 6, () -> {
+                    if (mod.auction.running) return;
+                    mod.auction.item = item;
+                    rebuildWidgets();
+                });
+            }
+            EditBox seconds = field(x, y + 120, 60, 5, mod.auctionSeconds, text -> mod.auctionSeconds = text);
+            button("Start auction", x + 66, y + 120, 110, () -> {
+                if (!mod.auction.running) mod.auction.start(TwitchGiveaway.parseSeconds(seconds.getValue()));
+            });
+            button("Stop", x + 182, y + 120, 60, mod.auction::stop);
+        } else if (mod.tab == 3) {
+            button("Clear all entries", x, height - 26, 120, mod::cancel);
+        } else {
+            field(x, y + 52, w, 25, mod.channelText, text -> mod.channelText = text);
+            button("Connect", x, y + 80, 90, () -> mod.connect(mod.channelText));
+            button("Disconnect", x + 96, y + 80, 90, mod::disconnect);
+        }
     }
 
-    private void changeMode(int step) {
-        int n = GameScreen.MODES.length;
-        mod.mode = (mod.mode + step + n) % n;
-        modeButton.setMessage(modeLabel());
-    }
-
-    private Component modeLabel() {
-        return Component.literal(GameScreen.MODES[mod.mode]);
+    private EditBox field(int x, int y, int w, int most, String value, java.util.function.Consumer<String> save) {
+        EditBox box = new EditBox(font, x, y, w, 20, Component.literal("Text"));
+        box.setMaxLength(most);
+        box.setValue(value);
+        box.setResponder(save);
+        addRenderableWidget(box);
+        return box;
     }
 
     private void button(String label, int x, int y, int w, Runnable action) {
         addRenderableWidget(Button.builder(Component.literal(label), b -> action.run()).bounds(x, y, w, 20).build());
     }
 
+    private Component mainLabel() {
+        String label = mod.open ? "Open the lobby" : mod.entries.isEmpty() ? "Start giveaway" : "Draw the winner";
+        return Component.literal(label);
+    }
+
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         int x = left();
-        int y = top();
-        long t = System.currentTimeMillis();
+        int y = py();
+        int w = wide();
+        graphics.fill(0, 0, width, height, 0xF80D1117);
+        graphics.fill(px(), y, px() + SIDE, height, 0xFF151B24);
+        graphics.fill(px() + SIDE, y + 20, width, y + 21, 0xFF2A3342);
+        graphics.fill(px() + 1, y + 30 + mod.tab * 24, px() + 4, y + 50 + mod.tab * 24, TEAL);
 
-        // Panel with a pulsing purple border, drawn under the buttons.
-        int glow = (int) (150 + 100 * Math.sin(t / 400.0));
-        graphics.fill(x - 3, y - 2, x + 243, y + 234, (glow << 24) | (GameScreen.THEME[mod.mode] & 0xFFFFFF));
-        graphics.fill(x, y + 1, x + 240, y + 231, 0xF0141020);
-        graphics.fill(x, y + 1, x + 240, y + 27, GameScreen.THEME[mod.mode]);
-        for (int i = 0; i < 12; i++) { // confetti in the title bar
-            int cx = x + (int) ((t / 30 + i * 41) % 236);
-            graphics.fill(cx, y + 4 + (i * 7) % 19, cx + 2, y + 6 + (i * 7) % 19, 0x90FFFFFF);
-        }
-
+        if (mainButton != null) mainButton.setMessage(mainLabel());
         super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-        String title = "TWITCH GIVEAWAY";
-        graphics.text(font, title, width / 2 - font.width(title) / 2, y + 10, 0xFFFFFFFF, true);
-        graphics.text(font, "CHANNEL", x + 10, y + 31, 0xFFB9A3FF, true);
-        String link = mod.connected ? "connected" : "not connected";
-        int dot = mod.connected ? 0xFF53FC18 : 0xFFFF4D4D;
-        graphics.fill(x + 222, y + 32, x + 228, y + 38, dot);
-        graphics.text(font, link, x + 218 - font.width(link), y + 31, dot, false);
-        graphics.text(font, "GAME MODE - " + GameScreen.ABOUT[mod.mode], x + 10, y + 65, 0xFFB9A3FF, true);
-        graphics.text(font, "TIMER (seconds, 0 = no limit)", x + 10, y + 100, 0xFFB9A3FF, true);
+        graphics.text(font, "DECK", px() + 8, y + 7, TEAL, true);
+        graphics.text(font, TABS[mod.tab], x, y + 7, 0xFFFFFFFF, true);
+        String link = mod.connected ? "Twitch connected" : "Twitch off";
+        graphics.text(font, link, width - 8 - font.width(link), y + 7, mod.connected ? TEAL : 0xFFFF6B6B, false);
 
-        String status = mod.open ? "LIVE: " + mod.entries.size() + " joined" : mod.entries.size() + " players saved";
-        graphics.text(font, status, x + 10, y + 185, mod.open ? 0xFF53FC18 : 0xFFAAAAAA, true);
-        if (!mod.winnerText.isEmpty()) {
-            String last = "Last winner: " + mod.winnerText;
-            graphics.text(font, last, x + 230 - font.width(last), y + 185, 0xFFFFD700, true);
-        }
-        int i = 0;
-        for (String name : mod.entries) {
-            if (i >= 22) break;
-            Heads.draw(graphics, mod.skins.getOrDefault(name, name), x + 10 + (i % 11) * 20, y + 197 + (i / 11) * 17, 1f);
-            i++;
+        if (mod.tab == 0) {
+            graphics.fill(x, y + 26, x + w, y + 86, 0xFF1A2230);
+            Art.game(graphics, mod.mode, x + 6, y + 34);
+            String prize = mod.prizeText.isEmpty() ? "Giveaway" : mod.prizeText;
+            graphics.text(font, font.plainSubstrByWidth(prize, w - 100), x + 94, y + 33, 0xFFFFD700, true);
+            graphics.text(font, "!join YourName", x + 94, y + 46, 0xFFFFFFFF, false);
+            String state = mod.open ? (mod.secondsLeft() > 0 ? mod.secondsLeft() + "s left" : "open") : "closed";
+            graphics.text(font, mod.entries.size() + " joined, " + state, x + 94, y + 59, TEAL, false);
+            graphics.text(font, GameScreen.MODES[mod.mode], x + 94, y + 72, GREY, false);
+            graphics.text(font, "Prize", x, y + 90, GREY, false);
+            graphics.text(font, "Entry time in seconds (0 = no limit)", x, y + 127, GREY, false);
+            if (!mod.winnerText.isEmpty()) {
+                graphics.text(font, "Last winner: " + mod.winnerText, x, y + 198, 0xFFFFD700, true);
+            }
+        } else if (mod.tab == 1) {
+            graphics.text(font, "Pick how the winner is revealed", x, y + 25, GREY, false);
+            for (int i = 0; i < GameScreen.MODES.length; i++) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(x + (i % 3) * column() + (column() - 6 - 80 * zoom()) / 2, 37 + (i / 3) * rowHeight());
+                graphics.pose().scale(zoom());
+                Art.game(graphics, i, 0, 0);
+                graphics.pose().popMatrix();
+            }
+        } else if (mod.tab == 2) {
+            for (int i = 0; i < Auction.ITEMS.length; i++) {
+                int ix = x + i * column();
+                graphics.fill(ix, y + 26, ix + column() - 6, y + 73, mod.auction.item == i ? 0xFF24503F : 0xFF1A2230);
+                Art.item(graphics, Auction.ITEMS[i], ix + column() / 2 - 19, y + 28, 2f);
+                graphics.text(font, Auction.NAMES[i], ix + column() / 2 - 3 - font.width(Auction.NAMES[i]) / 2, y + 62, 0xFFFFFFFF, false);
+            }
+            graphics.text(font, "Start time (seconds)", x, y + 108, GREY, false);
+            graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 146, TEAL, false);
+            graphics.text(font, "The highest total paid wins.", x, y + 158, GREY, false);
+            String state = mod.auction.running ? "Running: " + mod.auction.secondsLeft() + "s left" : mod.auction.result;
+            graphics.text(font, font.plainSubstrByWidth(state, w), x, y + 176, 0xFFFFD700, true);
+        } else if (mod.tab == 3) {
+            graphics.text(font, mod.entries.size() + " joined", x, y + 26, TEAL, true);
+            List<String> names = new ArrayList<>(mod.entries);
+            int rows = Math.max(1, (height - 72) / 18);
+            int columns = Math.max(1, wide() / 110);
+            int first = Math.max(0, names.size() - rows * columns);
+            for (int i = first; i < names.size(); i++) {
+                int n = i - first;
+                int nx = x + (n / rows) * 110;
+                int ny = y + 40 + (n % rows) * 18;
+                Heads.draw(graphics, names.get(i), nx, ny, 1f);
+                graphics.text(font, font.plainSubstrByWidth(names.get(i), 86), nx + 20, ny + 4, 0xFFFFFFFF, true);
+            }
+        } else {
+            graphics.text(font, "Your Twitch channel name", x, y + 38, GREY, false);
+            graphics.text(font, "No password or token is needed.", x, y + 108, GREY, false);
         }
     }
 
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+}
+
+// Small pictures for the games and item icons.
+class Art {
+    private static final Map<String, ItemStack> ICONS = new HashMap<>();
+
+    static void item(GuiGraphicsExtractor g, String id, int x, int y, float scale) {
+        ItemStack stack = ICONS.computeIfAbsent(id, key -> new ItemStack(
+                BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(key))));
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(scale);
+        g.item(stack, 0, 0);
+        g.pose().popMatrix();
+    }
+
+    private static void box(GuiGraphicsExtractor g, int x, int y, int ax, int ay, int w, int h, int colour) {
+        g.fill(x + ax, y + ay, x + ax + w, y + ay + h, colour);
+    }
+
+    // Each picture is 80 wide and 44 high.
+    static void game(GuiGraphicsExtractor g, int mode, int x, int y) {
+        int[] sky = {0xFF3A2A6B, 0xFF5EA9E8, 0xFF7FC4F0, 0xFF1C1F4A, 0xFFE8875A, 0xFF2A1410};
+        box(g, x, y, 0, 0, 80, 44, sky[mode]);
+        if (mode == 0) { // gift
+            box(g, x, y, 26, 18, 28, 22, 0xFFE23D5B);
+            box(g, x, y, 23, 13, 34, 7, 0xFFFF5C78);
+            box(g, x, y, 37, 13, 6, 27, 0xFFFFD700);
+            box(g, x, y, 31, 7, 8, 6, 0xFFFFD700);
+            box(g, x, y, 41, 7, 8, 6, 0xFFFFD700);
+        } else if (mode == 1) { // boat
+            box(g, x, y, 0, 28, 80, 16, 0xFF2D6CC0);
+            box(g, x, y, 22, 24, 40, 7, 0xFF8B5A2B);
+            box(g, x, y, 28, 31, 28, 4, 0xFF6B421D);
+            box(g, x, y, 36, 14, 10, 10, 0xFFE0AC7E);
+            box(g, x, y, 4, 34, 14, 2, 0xFFFFFFFF);
+        } else if (mode == 2) { // horse
+            box(g, x, y, 0, 33, 80, 11, 0xFF4C9A3A);
+            box(g, x, y, 22, 18, 30, 11, 0xFF8B5A2B);
+            box(g, x, y, 48, 10, 8, 12, 0xFF8B5A2B);
+            box(g, x, y, 52, 8, 12, 7, 0xFF8B5A2B);
+            box(g, x, y, 24, 29, 4, 8, 0xFF3D2412);
+            box(g, x, y, 46, 29, 4, 8, 0xFF3D2412);
+            box(g, x, y, 16, 19, 6, 4, 0xFF2A1A10);
+        } else if (mode == 3) { // TNT
+            box(g, x, y, 26, 10, 28, 28, 0xFFD83A2E);
+            box(g, x, y, 26, 19, 28, 10, 0xFFF0F0F0);
+            box(g, x, y, 31, 22, 18, 4, 0xFF222222);
+            box(g, x, y, 39, 4, 2, 6, 0xFFFFFFFF);
+            box(g, x, y, 37, 2, 6, 3, 0xFFFFD000);
+        } else if (mode == 4) { // sumo
+            box(g, x, y, 10, 32, 60, 5, 0xFFF2E2B0);
+            box(g, x, y, 14, 37, 52, 7, 0xFFB98A4A);
+            box(g, x, y, 23, 16, 14, 16, 0xFFE0AC7E);
+            box(g, x, y, 43, 16, 14, 16, 0xFFC98D62);
+            box(g, x, y, 23, 25, 14, 4, 0xFF2D6CC0);
+            box(g, x, y, 43, 25, 14, 4, 0xFFD83A2E);
+        } else { // lava
+            box(g, x, y, 0, 32, 80, 12, 0xFFFF6A00);
+            box(g, x, y, 0, 31, 80, 2, 0xFFFFD000);
+            box(g, x, y, 32, 20, 16, 24, 0xFF6E6258);
+            box(g, x, y, 36, 8, 8, 8, 0xFFE0AC7E);
+            box(g, x, y, 35, 16, 10, 4, 0xFF2EE6C5);
+        }
     }
 }
 
@@ -146,6 +283,28 @@ class Heads {
 
 // Top-right countdown and the list of people who joined, newest first.
 class Hud {
+    static void drawAuction(GuiGraphicsExtractor graphics, Auction auction) {
+        if (!auction.running) return;
+        var font = net.minecraft.client.Minecraft.getInstance().font;
+        var top = auction.top();
+        int shown = Math.min(3, top.size());
+        int x = graphics.guiWidth() / 2 - 80;
+
+        graphics.fill(x, 4, x + 160, 40 + Math.max(1, shown) * 18, 0xB0000000);
+        Art.item(graphics, Auction.ITEMS[auction.item], x + 5, 8, 1.5f);
+        graphics.text(font, Auction.NAMES[auction.item] + " AUCTION", x + 34, 9, 0xFFFFD700, true);
+        graphics.text(font, auction.secondsLeft() + "s left  (+5s per pay)", x + 34, 21, 0xFFFFFFFF, true);
+        if (shown == 0) graphics.text(font, "Pay me to bid!", x + 34, 40, 0xFF55FF55, true);
+        for (int i = 0; i < shown; i++) {
+            String name = top.get(i).getKey();
+            int y = 36 + i * 18;
+            Heads.draw(graphics, name, x + 5, y, 1f);
+            graphics.text(font, name, x + 25, y + 4, i == 0 ? 0xFF55FF55 : 0xFFFFFFFF, true);
+            String sum = Auction.money(top.get(i).getValue());
+            graphics.text(font, sum, x + 155 - font.width(sum), y + 4, 0xFFFFD700, true);
+        }
+    }
+
     static void draw(GuiGraphicsExtractor graphics, TwitchGiveaway mod) {
         if (!mod.open) return;
         var font = net.minecraft.client.Minecraft.getInstance().font;
@@ -155,14 +314,15 @@ class Hud {
         int shown = Math.min(names.size(), Math.max(1, (graphics.guiHeight() - 85) / 18));
 
         graphics.fill(x, 4, x + 126, 46 + shown * 18, 0x90000000);
+        String head = mod.prizeText.isEmpty() ? "Giveaway" : font.plainSubstrByWidth(mod.prizeText, 70);
         String time = mod.secondsLeft() > 0 ? mod.secondsLeft() + "s" : "open";
-        graphics.text(font, "Giveaway " + time + " (" + names.size() + ")", x + 4, 9, 0xFFFFD700, true);
+        graphics.text(font, head + " " + time + " (" + names.size() + ")", x + 4, 9, 0xFFFFD700, true);
         graphics.text(font, "Type in Twitch chat:", x + 4, 21, 0xFFAAAAAA, true);
         graphics.text(font, "!join YourName", x + 4, 31, 0xFF55FF55, true);
         for (int i = 0; i < shown; i++) {
             String name = names.get(i);
             int y = 45 + i * 18;
-            Heads.draw(graphics, mod.skins.getOrDefault(name, name), x + 4, y, 1f);
+            Heads.draw(graphics, name, x + 4, y, 1f);
             graphics.text(font, font.plainSubstrByWidth(name, 100), x + 23, y + 4, 0xFFFFFFFF, true);
         }
     }
