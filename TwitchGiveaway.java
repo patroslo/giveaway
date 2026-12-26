@@ -5,12 +5,13 @@ import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 
@@ -54,17 +55,17 @@ public class TwitchGiveaway implements ClientModInitializer {
         // Players can change this key in Options > Controls > Key Binds.
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("twitchgiveaway", "main"));
-        KeyMapping menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.twitchgiveaway.menu", InputConstants.Type.KEYBOARD, InputConstants.KEY_G, category));
+        KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.twitchgiveaway.menu", InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_G, category));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (menuKey.consumeClick()) {
-                client.gui.setScreen(new GiveawayScreen(this));
+                client.setScreen(new GiveawayScreen(this));
             }
             tickTimer();
             auction.tick();
             if (pending != null) {
-                client.gui.setScreen(pending);
+                client.setScreen(pending);
                 pending = null;
             }
         });
@@ -197,7 +198,19 @@ public class TwitchGiveaway implements ClientModInitializer {
         String user = twitchNames.getOrDefault(winner, winner);
         String who = user.equalsIgnoreCase(winner) ? winner : winner + " (chat: " + user + ")";
         say("*** WINNER: " + who + " ***", ChatFormatting.GOLD);
+        copyButton(winner);
         overlay("WINNER: " + winner);
+    }
+
+    // A chat line that copies the name when clicked. Only you can see it.
+    static void copyButton(String name) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        player.displayClientMessage(Component.literal("[Click to copy username: " + name + "]")
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.GREEN)
+                        .withUnderlined(true)
+                        .withClickEvent(new ClickEvent.CopyToClipboard(name))), false);
     }
 
     void onChat(String user, String text) {
@@ -283,12 +296,12 @@ public class TwitchGiveaway implements ClientModInitializer {
 
     private static void say(String text, ChatFormatting color) {
         var player = Minecraft.getInstance().player;
-        if (player != null) player.sendSystemMessage(Component.literal("[Giveaway] " + text).withStyle(color));
+        if (player != null) player.displayClientMessage(Component.literal("[Giveaway] " + text).withStyle(color), false);
     }
 
     private static void overlay(String text) {
         var player = Minecraft.getInstance().player;
-        if (player != null) player.sendOverlayMessage(Component.literal(text));
+        if (player != null) player.displayClientMessage(Component.literal(text), true);
     }
 }
 
@@ -401,7 +414,8 @@ class Auction {
                 : list.get(0).getKey() + " won the " + NAMES[item] + " with " + money(list.get(0).getValue());
         var player = Minecraft.getInstance().player;
         if (player != null) {
-            player.sendSystemMessage(Component.literal("[Auction] " + result).withStyle(ChatFormatting.GOLD));
+            player.displayClientMessage(Component.literal("[Auction] " + result).withStyle(ChatFormatting.GOLD), false);
+            if (winner != null) TwitchGiveaway.copyButton(winner);
         }
     }
 }
@@ -484,6 +498,6 @@ class TikTok implements java.net.http.WebSocket.Listener {
 
     private static void say(String text) {
         var player = Minecraft.getInstance().player;
-        if (player != null) player.sendSystemMessage(Component.literal("[Giveaway] " + text));
+        if (player != null) player.displayClientMessage(Component.literal("[Giveaway] " + text), false);
     }
 }
