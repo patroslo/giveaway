@@ -2,6 +2,7 @@ package giveaway;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -36,6 +37,8 @@ public class TwitchGiveaway implements ClientModInitializer {
     volatile boolean connected;
     String prizeText = "";
     int tab; // menu page
+    final Auction auction = new Auction();
+    String auctionSeconds = "60";
     private GameScreen pending;
 
     private final Random random = new Random();
@@ -55,6 +58,7 @@ public class TwitchGiveaway implements ClientModInitializer {
                 client.gui.setScreen(new GiveawayScreen(this));
             }
             tickTimer();
+            auction.tick();
             if (pending != null) {
                 client.gui.setScreen(pending);
                 pending = null;
@@ -63,7 +67,15 @@ public class TwitchGiveaway implements ClientModInitializer {
 
         // Messages starting with .gw are handled here and never sent to the server.
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("twitchgiveaway", "joins"),
-                (graphics, delta) -> Hud.draw(graphics, this));
+                (graphics, delta) -> {
+                    Hud.draw(graphics, this);
+                    Hud.drawAuction(graphics, auction);
+                });
+
+        // Only server messages count, such as "markslo paid you $100M."
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (!overlay) auction.read(message.getString());
+        });
 
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             String[] p = message.trim().split("\\s+");
@@ -79,6 +91,7 @@ public class TwitchGiveaway implements ClientModInitializer {
             case "open" -> start(parseSeconds(arg));
             case "close" -> close();
             case "draw" -> draw();
+            case "testpay" -> auction.read((arg.isEmpty() ? "markslo" : arg) + " paid you $100M.");
             case "list" -> say(entries.size() + " entries: " + String.join(", ", entries), ChatFormatting.AQUA);
             case "disconnect" -> {
                 disconnect();
@@ -270,5 +283,85 @@ public class TwitchGiveaway implements ClientModInitializer {
     private static void overlay(String text) {
         var player = Minecraft.getInstance().player;
         if (player != null) player.sendOverlayMessage(Component.literal(text));
+    }
+}
+
+// Every payment received while the auction runs adds 5 seconds.
+class Auction {
+    static final String[] ITEMS = {"dragon_head", "netherite_block", "elytra"};
+    static final String[] NAMES = {"Dragon Head", "Netherite Block", "Elytra"};
+    // The whole line has to match, so chat that only mentions a payment is ignored.
+    private static final java.util.regex.Pattern PAID = java.util.regex.Pattern.compile(
+            "\\s*(?:\\[[^\\]>:]{1,16}\\] )*([.]?[A-Za-z0-9_]{1,16}) (?:has )?paid you \\$?([0-9][0-9.,]*) ?([kKmMbBtT]?)[.!]?\\s*");
+
+    int item;
+    boolean running;
+    long endsAt;
+    final Map<String, Double> paid = new HashMap<>();
+    String result = "";
+
+    void start(int seconds) {
+        paid.clear();
+        result = "";
+        running = true;
+        endsAt = System.currentTimeMillis() + Math.max(5, seconds) * 1000L;
+    }
+
+    void stop() {
+        running = false;
+        paid.clear();
+    }
+
+    long secondsLeft() {
+        return running ? Math.max(0, (endsAt - System.currentTimeMillis() + 999) / 1000) : 0;
+    }
+
+    void read(String line) {
+        if (!running || System.currentTimeMillis() >= endsAt) return;
+        java.util.regex.Matcher m = PAID.matcher(line);
+        if (!m.matches()) return;
+        double amount;
+        try {
+            amount = Double.parseDouble(m.group(2).replace(",", ""));
+        } catch (NumberFormatException e) {
+            return;
+        }
+        String unit = m.group(3).toLowerCase(Locale.ROOT);
+        if (unit.equals("k")) amount *= 1e3;
+        if (unit.equals("m")) amount *= 1e6;
+        if (unit.equals("b")) amount *= 1e9;
+        if (unit.equals("t")) amount *= 1e12;
+        paid.merge(m.group(1), amount, Double::sum);
+        endsAt += 5000;
+    }
+
+    // Highest total first.
+    List<Map.Entry<String, Double>> top() {
+        List<Map.Entry<String, Double>> list = new ArrayList<>(paid.entrySet());
+        list.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+        return list;
+    }
+
+    static String money(double v) {
+        String[] units = {"", "K", "M", "B", "T"};
+        int u = 0;
+        while (v >= 1000 && u < 4) {
+            v /= 1000;
+            u++;
+        }
+        String n = String.format(Locale.ROOT, "%.2f", v).replaceAll("\\.?0+$", "");
+        return "$" + n + units[u];
+    }
+
+    void tick() {
+        if (!running || System.currentTimeMillis() < endsAt) return;
+        running = false;
+        List<Map.Entry<String, Double>> list = top();
+        result = list.isEmpty() ? "No payments for the " + NAMES[item]
+                : list.get(0).getKey() + " won the " + NAMES[item] + " with " + money(list.get(0).getValue());
+        var player = Minecraft.getInstance().player;
+        if (player != null) {
+            player.sendSystemMessage(Component.literal("[Auction] " + result).withStyle(ChatFormatting.GOLD));
+        }
     }
 }
