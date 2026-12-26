@@ -12,6 +12,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
 
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -338,9 +339,10 @@ class Auction {
     }
 
     void read(String line) {
-        if (!running || System.currentTimeMillis() >= endsAt) return;
         java.util.regex.Matcher m = PAID.matcher(line);
         if (!m.matches()) return;
+        ding = 1; // every payment makes a sound, with or without an auction
+        if (!running || System.currentTimeMillis() >= endsAt) return;
         double amount;
         try {
             amount = Double.parseDouble(m.group(2).replace(",", ""));
@@ -376,7 +378,15 @@ class Auction {
         return "$" + n + units[u];
     }
 
+    private int ding; // counts ticks through the cha-ching
+
     void tick() {
+        var me = Minecraft.getInstance().player;
+        if (ding > 0 && me != null) {
+            if (ding == 1) me.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 1.3f);
+            if (ding == 4) me.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 1.9f);
+            ding = ding >= 4 ? 0 : ding + 1;
+        }
         if (!running || System.currentTimeMillis() < endsAt) return;
         running = false;
         List<Map.Entry<String, Double>> list = top();

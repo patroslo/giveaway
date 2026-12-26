@@ -36,6 +36,9 @@ public class GiveawayScreen extends Screen {
     private static final int GREY = 0xFF8B97AA;
     private final TwitchGiveaway mod;
     private Button mainButton;
+    private final List<int[]> glows = new ArrayList<>(); // button outlines
+    private final long opened = System.currentTimeMillis();
+    private float mark = -1; // sliding sidebar highlight
 
     public GiveawayScreen(TwitchGiveaway mod) {
         super(Component.literal("Twitch Giveaway"));
@@ -54,6 +57,7 @@ public class GiveawayScreen extends Screen {
     @Override
     protected void init() {
         mainButton = null;
+        glows.clear();
         int x = left();
         int y = py();
         int w = wide();
@@ -77,6 +81,8 @@ public class GiveawayScreen extends Screen {
                 else mod.startGiveaway(TwitchGiveaway.parseSeconds(seconds.getValue()));
             }).bounds(x, y + 166, w - 66, 24).build();
             addRenderableWidget(mainButton);
+            glows.add(new int[] {x, y + 166, w - 66, 24});
+            glows.add(new int[] {x + w - 60, y + 166, 60, 24});
             addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> mod.cancel())
                     .bounds(x + w - 60, y + 166, 60, 24).build());
         } else if (mod.tab == 1) {
@@ -155,7 +161,33 @@ public class GiveawayScreen extends Screen {
     }
 
     private void button(String label, int x, int y, int w, Runnable action) {
+        glows.add(new int[] {x, y, w, 20});
         addRenderableWidget(Button.builder(Component.literal(label), b -> action.run()).bounds(x, y, w, 20).build());
+    }
+
+    private static int rainbow(long t) {
+        double a = t / 500.0;
+        int r = (int) (160 + 95 * Math.sin(a));
+        int g = (int) (160 + 95 * Math.sin(a + 2.09));
+        int b = (int) (160 + 95 * Math.sin(a + 4.19));
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int mix(int a, int b, float amount) {
+        int out = 0xFF000000;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int from = (a >> shift) & 255;
+            int to = (b >> shift) & 255;
+            out |= (int) (from + (to - from) * amount) << shift;
+        }
+        return out;
+    }
+
+    private static void outline(GuiGraphicsExtractor g, int x, int y, int w, int h, int colour) {
+        g.fill(x, y, x + w, y + 1, colour);
+        g.fill(x, y + h - 1, x + w, y + h, colour);
+        g.fill(x, y, x + 1, y + h, colour);
+        g.fill(x + w - 1, y, x + w, y + h, colour);
     }
 
     private Component mainLabel() {
@@ -168,15 +200,62 @@ public class GiveawayScreen extends Screen {
         int x = left();
         int y = py();
         int w = wide();
-        graphics.fill(0, 0, width, height, 0xF80D1117);
-        graphics.fill(px(), y, px() + SIDE, height, 0xFF151B24);
+        long t = System.currentTimeMillis();
+        int theme = GameScreen.THEME[mod.mode] & 0xFFFFFF;
+        for (int i = 0; i < 24; i++) { // gradient that fades into the game colour
+            int top = i * height / 24;
+            graphics.fill(0, top, width, (i + 1) * height / 24, mix(0xFF0B0E17, 0xFF000000 | theme, i / 80f));
+        }
+        for (int gx = (int) (t / 60 % 24); gx < width; gx += 24) { // moving grid
+            graphics.fill(gx, 0, gx + 1, height, 0x10FFFFFF);
+        }
+        for (int i = 0; i < 45; i++) { // floating sparks
+            int sx = (int) ((i * 83 + Math.sin(t / 900.0 + i) * 20 + width) % Math.max(1, width));
+            int sy = height - (int) ((t / (18 + i % 11) + i * 61) % Math.max(1, height));
+            int size = 1 + i % 3 / 2;
+            graphics.fill(sx, sy, sx + size, sy + size, 0x70000000 | (rainbow(t + i * 300L) & 0xFFFFFF));
+        }
+        graphics.fill(px(), y, px() + SIDE, height, 0xC0111622);
+        float target = y + 30 + mod.tab * 24;
+        mark = mark < 0 ? target : mark + (target - mark) * 0.25f;
+        graphics.fill(3, (int) mark - 2, SIDE - 3, (int) mark + 22, 0x902EE6C5);
         graphics.fill(px() + SIDE, y + 20, width, y + 21, 0xFF2A3342);
-        graphics.fill(px() + 1, y + 30 + mod.tab * 24, px() + 4, y + 50 + mod.tab * 24, TEAL);
 
         if (mainButton != null) mainButton.setMessage(mainLabel());
         super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-        graphics.text(font, "DECK", px() + 8, y + 7, TEAL, true);
+        // Rainbow wave title.
+        String logo = "GIVEAWAY";
+        int lx = 8;
+        for (int i = 0; i < logo.length(); i++) {
+            String letter = logo.substring(i, i + 1);
+            int wave = (int) Math.round(Math.sin(t / 180.0 - i * 0.7) * 2);
+            graphics.text(font, letter, lx, y + 7 + wave, rainbow(t + i * 180L), true);
+            lx += font.width(letter) + 1;
+        }
+        int shine = (int) (t / 4 % (width + 200)) - 100; // light sweeping across the top
+        for (int i = 0; i < 20; i++) {
+            graphics.fill(SIDE + shine + i * 2, y + 20, SIDE + shine + i * 2 + 2, y + 22, rainbow(t + i * 90L));
+        }
+        for (int[] b : glows) { // outlines that light up under the mouse
+            boolean hover = mouseX >= b[0] && mouseX < b[0] + b[2] && mouseY >= b[1] && mouseY < b[1] + b[3];
+            int colour = hover ? rainbow(t) : 0x602EE6C5;
+            int grow = hover ? 1 : 0;
+            outline(graphics, b[0] - grow, b[1] - grow, b[2] + grow * 2, b[3] + grow * 2, colour);
+        }
+        // Two lights chasing each other around the screen edge.
+        outline(graphics, 0, 0, width, height, 0xFF000000 | theme);
+        int round = 2 * (width + height);
+        for (int i = 0; i < 60; i++) {
+            for (int half = 0; half < 2; half++) {
+                int d = (int) ((t / 3 + half * round / 2 - i * 3) % round + round) % round;
+                int ex = d < width ? d : d < width + height ? width - 2 : d < 2 * width + height ? 2 * width + height - d : 0;
+                int ey = d < width ? 0 : d < width + height ? d - width : d < 2 * width + height ? height - 2 : round - d;
+                graphics.fill(ex, ey, ex + 3, ey + 2, ((255 - i * 4) << 24) | (rainbow(t + half * 1500L) & 0xFFFFFF));
+            }
+        }
+        float fade = 1f - Math.min(1f, (t - opened) / 250f); // fade in when opened
+        if (fade > 0) graphics.fill(0, 0, width, height, (int) (fade * 255) << 24);
         graphics.text(font, TABS[mod.tab], x, y + 7, 0xFFFFFFFF, true);
         String link = mod.connected ? "Twitch connected" : "Twitch off";
         graphics.text(font, link, width - 8 - font.width(link), y + 7, mod.connected ? TEAL : 0xFFFF6B6B, false);
