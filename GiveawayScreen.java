@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Random;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -50,7 +51,7 @@ public class GiveawayScreen extends Screen {
     private int left() { return px() + SIDE + 8; }
     private int wide() { return width - SIDE - 16; }
     private int column() { return wide() / 3; }
-    private int rowHeight() { return (height - 46) / 2; }
+    private int rowHeight() { return (height - 46) / 3; }
     // How much the game pictures can grow and still fit.
     private float zoom() { return Math.min((column() - 6) / 80f, (rowHeight() - 28) / 44f); }
 
@@ -350,7 +351,7 @@ class Art {
 
     // Each picture is 80 wide and 44 high.
     static void game(GuiGraphicsExtractor g, int mode, int x, int y) {
-        int[] sky = {0xFF3A2A6B, 0xFF5EA9E8, 0xFF7FC4F0, 0xFF1C1F4A, 0xFFE8875A, 0xFF2A1410};
+        int[] sky = {0xFF3A2A6B, 0xFF5EA9E8, 0xFF7FC4F0, 0xFF1C1F4A, 0xFFE8875A, 0xFF2A1410, 0xFF232A55, 0xFF6FC3F7, 0xFF1A1033};
         box(g, x, y, 0, 0, 80, 44, sky[mode]);
         if (mode == 0) { // gift
             box(g, x, y, 26, 18, 28, 22, 0xFFE23D5B);
@@ -385,6 +386,25 @@ class Art {
             box(g, x, y, 43, 16, 14, 16, 0xFFC98D62);
             box(g, x, y, 23, 25, 14, 4, 0xFF2D6CC0);
             box(g, x, y, 43, 25, 14, 4, 0xFFD83A2E);
+        } else if (mode == 6) { // car
+            box(g, x, y, 0, 33, 80, 11, 0xFF3A3A44);
+            box(g, x, y, 18, 22, 44, 11, 0xFFE23D5B);
+            box(g, x, y, 28, 14, 22, 9, 0xFFBFE6FF);
+            box(g, x, y, 23, 30, 10, 9, 0xFF111111);
+            box(g, x, y, 49, 30, 10, 9, 0xFF111111);
+            box(g, x, y, 6, 25, 10, 4, 0xFFFF9933);
+        } else if (mode == 7) { // balloon
+            box(g, x, y, 28, 4, 24, 22, 0xFFFF4D7A);
+            box(g, x, y, 32, 2, 16, 26, 0xFFFF4D7A);
+            box(g, x, y, 33, 7, 5, 7, 0x90FFFFFF);
+            box(g, x, y, 39, 28, 2, 8, 0xFFFFFFFF);
+            box(g, x, y, 34, 34, 12, 9, 0xFF8B5A2B);
+        } else if (mode == 8) { // meteor
+            box(g, x, y, 0, 36, 80, 8, 0xFF5B4A6E);
+            box(g, x, y, 42, 14, 16, 16, 0xFF8A4B2A);
+            box(g, x, y, 52, 8, 10, 10, 0xFFFF8A1E);
+            box(g, x, y, 60, 2, 8, 8, 0xFFFFD000);
+            box(g, x, y, 14, 26, 10, 10, 0xFFE0AC7E);
         } else { // lava
             box(g, x, y, 0, 32, 80, 12, 0xFFFF6A00);
             box(g, x, y, 0, 31, 80, 2, 0xFFFFD000);
@@ -543,9 +563,9 @@ class Hud {
 
 // Lobby first (people appear as they join), then the game itself.
 class GameScreen extends Screen {
-    static final String[] MODES = {"Instant draw", "Boat Race", "Horse Race", "TNT Run", "Sumo", "Lava Rise"};
-    static final String[] ABOUT = {"just a winner", "row to the flag", "gallop to the flag", "don't fall", "stay on the ring", "climb or burn"};
-    static final int[] THEME = {0xFF9146FF, 0xFF1F7FD1, 0xFF3F8F35, 0xFFD83A2E, 0xFFC98A1B, 0xFFE2560F};
+    static final String[] MODES = {"Instant draw", "Boat Race", "Horse Race", "TNT Run", "Sumo", "Lava Rise", "Car Race", "Balloon Race", "Meteor Shower"};
+    static final String[] ABOUT = {"just a winner", "row to the flag", "gallop to the flag", "don't fall", "stay on the ring", "climb or burn", "floor it", "float to the top", "dodge the rocks"};
+    static final int[] THEME = {0xFF9146FF, 0xFF1F7FD1, 0xFF3F8F35, 0xFFD83A2E, 0xFFC98A1B, 0xFFE2560F, 0xFF4B5CD6, 0xFFE0559C, 0xFF7A3FB0};
     private static final long COUNTDOWN = 3000;
     private static final long LENGTH = 14000;
     private static final int[] COATS = {0xFF8B5A2B, 0xFFD9D4C7, 0xFF33302E, 0xFFB5651D, 0xFFC9A26B, 0xFF7A7A86};
@@ -631,8 +651,11 @@ class GameScreen extends Screen {
         long time = Math.max(0, since - COUNTDOWN);
         float p = mod.mode == 0 ? (since >= COUNTDOWN ? 1f : 0f) : Math.min(1f, time / (float) LENGTH);
 
-        if (mod.mode == 1 || mod.mode == 2) race(graphics, p, since);
+        if (mod.mode == 1 || mod.mode == 2 || mod.mode == 6) race(graphics, p, since);
+        else if (mod.mode == 7) climb(graphics, p, since);
         else if (mod.mode != 0) arena(graphics, p, time);
+        if (mod.mode != 0) commentary(graphics, p);
+        countdownSound(since);
 
         String title = MODES[mod.mode] + (others > 0 ? "  (+" + others + " more in the draw)" : "");
         centered(graphics, title, width / 2, 4, 0xFFFFFFFF);
@@ -675,6 +698,7 @@ class GameScreen extends Screen {
 
     private void race(GuiGraphicsExtractor graphics, float p, long t) {
         boolean boat = mod.mode == 1;
+        boolean car = mod.mode == 6;
         int n = racers.size();
         int track = 34;
         int lane = Math.min(30, (height - track - 6) / n);
@@ -687,7 +711,14 @@ class GameScreen extends Screen {
             int cx = (int) ((i * 130 + t / 60) % (width + 60)) - 40;
             graphics.fill(cx, 14 + i % 2 * 5, cx + 30, 19 + i % 2 * 5, 0xC0FFFFFF);
         }
-        if (boat) {
+        if (car) {
+            graphics.fill(0, 0, width, track, 0xFF232A55);
+            for (int x = 0; x < width; x += 26) {
+                int tall = 8 + (x * 7) % 20;
+                graphics.fill(x, track - tall, x + 20, track, 0xFF121736);
+                graphics.fill(x + 6, track - tall + 3, x + 10, track - tall + 6, 0xFFFFE08A);
+            }
+        } else if (boat) {
             for (int x = 20; x < width; x += 110) {
                 graphics.fill(x, track - 6, x + 34, track, 0xFFE8D08A);
                 graphics.fill(x + 15, track - 18, x + 18, track - 6, 0xFF7A4A24);
@@ -705,12 +736,17 @@ class GameScreen extends Screen {
         String leader = "";
         for (int i = 0; i < n; i++) {
             int top = track + i * lane;
-            int ground = boat ? (i % 2 == 0 ? 0xFF2D6CC0 : 0xFF2A62AE) : (i % 2 == 0 ? 0xFFC58F55 : 0xFFB9834B);
+            int ground = car ? (i % 2 == 0 ? 0xFF3A3A44 : 0xFF33333D) : boat ? (i % 2 == 0 ? 0xFF2D6CC0 : 0xFF2A62AE) : (i % 2 == 0 ? 0xFFC58F55 : 0xFFB9834B);
             graphics.fill(0, top, width, top + lane, ground);
             if (boat) { // rolling waves
                 for (int w = 0; w < width / 40 + 2; w++) {
                     int wx = w * 40 - (int) ((t / 20 + i * 13) % 40);
                     graphics.fill(wx, top + lane - 4, wx + 12, top + lane - 3, 0x60FFFFFF);
+                }
+            }
+            if (car) { // road markings rush past
+                for (int x = -(int) (p > 0 && p < 1 ? t / 4 % 36 : 0); x < width; x += 36) {
+                    graphics.fill(x, top + lane - 1, x + 16, top + lane, 0x90FFFFFF);
                 }
             }
             graphics.text(font, String.valueOf(i + 1), 3, top + lane / 2 - 4, 0x90FFFFFF, false);
@@ -729,7 +765,9 @@ class GameScreen extends Screen {
             graphics.pose().pushMatrix();
             graphics.pose().translate(x, top + lane - 2);
             graphics.pose().scale(size);
-            if (boat) boat(graphics, i, t, moving);
+            graphics.fill(-9, 0, 19, 2, 0x50000000); // shadow
+            if (car) car(graphics, i, t, moving);
+            else if (boat) boat(graphics, i, t, moving);
             else horse(graphics, i, t, moving);
             graphics.pose().popMatrix();
 
@@ -747,7 +785,7 @@ class GameScreen extends Screen {
             graphics.fill(finish + 26, y, finish + 30, y + 4, odd == 0 ? 0xFFFFFFFF : 0xFF000000);
             graphics.fill(finish + 30, y, finish + 34, y + 4, odd == 0 ? 0xFF000000 : 0xFFFFFFFF);
         }
-        if (p > 0f && p < 1f) centered(graphics, "Leading: " + leader, width / 2, 15, 0xFF000000);
+        lead(p, leader);
     }
 
     // Drawn around (0, 0), which is the ground under the horse.
@@ -789,11 +827,129 @@ class GameScreen extends Screen {
         Heads.draw(graphics, skin(racers.get(i)), -1, bob - 18, 0.75f);
     }
 
+    private void car(GuiGraphicsExtractor graphics, int i, long t, boolean moving) {
+        int paint = SILKS[i % SILKS.length];
+        int shake = moving ? (int) (t / 60 % 2) : 0;
+        if (moving) { // exhaust flames
+            int flame = 4 + (int) ((t / 40 + i) % 6);
+            graphics.fill(-11 - flame, -6, -11, -3, 0xFFFF9933);
+            graphics.fill(-11 - flame / 2, -5, -11, -4, 0xFFFFE08A);
+        }
+        graphics.fill(-11, -9 - shake, 20, -3 - shake, paint);
+        graphics.fill(-4, -14 - shake, 10, -9 - shake, 0xFFBFE6FF);
+        graphics.fill(18, -8 - shake, 21, -6 - shake, 0xFFFFFFAA);
+        graphics.fill(-8, -4, -2, 1, 0xFF111111);
+        graphics.fill(10, -4, 16, 1, 0xFF111111);
+        Heads.draw(graphics, skin(racers.get(i)), -3, -22 - shake, 0.75f);
+    }
+
+    // Balloons float upwards; the first to the top line wins.
+    private void climb(GuiGraphicsExtractor graphics, float p, long t) {
+        scenery(graphics, t);
+        int n = racers.size();
+        int col = Math.min(70, (width - 16) / n);
+        int left = (width - col * n) / 2;
+        int bottom = height - 46;
+        int goal = 58;
+        for (int x = 0; x < width; x += 12) {
+            graphics.fill(x, goal - 4, x + 6, goal - 2, 0xFFFFFFFF);
+        }
+        float best = -1;
+        String leader = "";
+        for (int i = 0; i < n; i++) {
+            float at = end[i] * p + 0.13f * (float) (Math.sin(p * 15 + phase[i]) * Math.sin(p * Math.PI));
+            at = Math.max(0f, Math.min(at, racers.get(i).equals(winner) ? 1f : 0.93f));
+            if (at > best) {
+                best = at;
+                leader = racers.get(i);
+            }
+            int x = left + i * col + col / 2 + (int) (Math.sin(t / 500.0 + phase[i]) * 4);
+            int y = bottom - (int) (at * (bottom - goal));
+            int colour = SILKS[i % SILKS.length];
+            graphics.fill(x - 8, y - 19, x + 8, y - 4, colour);
+            graphics.fill(x - 5, y - 22, x + 5, y - 2, colour);
+            graphics.fill(x - 5, y - 16, x - 2, y - 11, 0x90FFFFFF);
+            graphics.fill(x, y - 2, x + 1, y + 4, 0xFFFFFFFF);
+            Heads.draw(graphics, skin(racers.get(i)), x - 6, y + 3, 0.75f);
+            String tag = font.plainSubstrByWidth(racers.get(i), Math.max(24, col - 2));
+            int tagY = y + 17 + (i % 2) * 9; // staggered so neighbours don't overlap
+            graphics.fill(x - font.width(tag) / 2 - 1, tagY - 1, x + font.width(tag) / 2 + 1, tagY + 8, 0x90000000);
+            graphics.text(font, tag, x - font.width(tag) / 2, tagY, 0xFFFFFFFF, false);
+        }
+        lead(p, leader);
+    }
+
+    // Sounds and the commentator's lines.
+    private String lastLeader = "";
+    private String news = "";
+    private long newsAt;
+    private int lastBeep = -1;
+    private int lastAlive = -1;
+
+    private void sound(float volume, float pitch) {
+        var me = Minecraft.getInstance().player;
+        if (me != null) me.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, volume, pitch);
+    }
+
+    private void say(String text) {
+        news = text;
+        newsAt = System.currentTimeMillis();
+    }
+
+    private void lead(float p, String leader) {
+        if (p <= 0.05f || p >= 1f || leader.equals(lastLeader)) return;
+        if (System.currentTimeMillis() - newsAt < 900) return;
+        lastLeader = leader;
+        say(leader + " takes the lead!");
+        sound(0.5f, 1.5f);
+    }
+
+    private void countdownSound(long since) {
+        int beep = (int) Math.min(COUNTDOWN / 1000, since / 1000);
+        if (beep == lastBeep) return;
+        lastBeep = beep;
+        sound(1f, beep == COUNTDOWN / 1000 ? 2f : 0.8f);
+    }
+
+    private void commentary(GuiGraphicsExtractor graphics, float p) {
+        if (p <= 0f || p >= 1f) return;
+        graphics.fill(0, height - 3, (int) (width * p), height, 0xFFFFD700); // progress
+        boolean last = p > 0.82f;
+        String line = System.currentTimeMillis() - newsAt < 1800 ? news : "";
+        if (last && System.currentTimeMillis() / 250 % 2 == 0) {
+            centered(graphics, "FINAL STRETCH!", width / 2, 25, 0xFFFF5555);
+        }
+        if (!line.isEmpty()) {
+            int w = font.width(line);
+            graphics.fill(width / 2 - w / 2 - 4, 13, width / 2 + w / 2 + 4, 24, 0xC0000000);
+            centered(graphics, line, width / 2, 15, 0xFFFFD700);
+        }
+    }
+
     private void scenery(GuiGraphicsExtractor graphics, long t) {
         int m = mod.mode;
-        int[] sky = {0xFF241845, 0xFF5EA9E8, 0xFF7FC4F0, 0xFF1C1F4A, 0xFFE8875A, 0xFF2A1410};
+        int[] sky = {0xFF241845, 0xFF5EA9E8, 0xFF7FC4F0, 0xFF1C1F4A, 0xFFE8875A, 0xFF2A1410, 0xFF232A55, 0xFF6FC3F7, 0xFF1A1033};
         graphics.fill(0, 0, width, height, sky[m]);
-        if (m == 1) { // sea
+        if (m == 6) { // city at night with a road
+            for (int i = 0; i <= width / 34; i++) {
+                int tall = 30 + (i * 37) % 60;
+                graphics.fill(i * 34, height - 40 - tall, i * 34 + 28, height - 40, 0xFF121736);
+                for (int f = 0; f < tall - 8; f += 9) {
+                    graphics.fill(i * 34 + 6, height - 36 - tall + f, i * 34 + 10, height - 33 - tall + f, 0xFFFFE08A);
+                }
+            }
+            graphics.fill(0, height - 40, width, height, 0xFF33333D);
+            for (int x = -(int) (t / 8 % 40); x < width; x += 40) {
+                graphics.fill(x, height - 21, x + 20, height - 19, 0xFFFFFFFF);
+            }
+        } else if (m == 7) { // drifting clouds
+            for (int i = 0; i < 9; i++) {
+                int x = (int) ((i * 97 + t / (30 + i * 4)) % (width + 70)) - 50;
+                int y = 40 + (i * 53) % Math.max(1, height - 60);
+                graphics.fill(x, y, x + 44, y + 9, 0x80FFFFFF);
+                graphics.fill(x + 10, y - 6, x + 32, y, 0x80FFFFFF);
+            }
+        } else if (m == 1) { // sea
             graphics.fill(0, height * 2 / 3, width, height, 0xFF2D6CC0);
             for (int i = 0; i < 30; i++) {
                 int x = (int) ((i * 67 + t / 25) % (width + 20)) - 10;
@@ -870,16 +1026,36 @@ class GameScreen extends Screen {
                 x += (int) (Math.sin(time / 260.0 + phase[i]) * (gone == 0 && p < 1f ? 9 : 0));
                 x += (int) (side * gone * 220);
                 y = ground - 18 - (int) (gone * 90) + (int) (gone * gone * 190);
-            } else { // Lava Rise: shortest pillars go under first
+            } else if (mode == 5) { // Lava Rise: shortest pillars go under first
                 float reach = out[i] > 1f ? 1.12f : out[i];
                 int top = height - 8 - (int) (reach * (height * 0.55f));
                 graphics.fill(x - 2, top, x + 14, height, 0xFF6E6258);
                 graphics.fill(x - 2, top, x + 14, top + 3, 0xFF9A8C7E);
                 y = top - 18 - (gone == 0 ? hop : 0);
                 if (gone > 0) y += (int) (gone * 25);
+            } else { // Meteor Shower: run around until a rock finds you
+                x += (int) (Math.sin(time / 220.0 + phase[i]) * (gone == 0 && p < 1f ? 8 : 0));
+                y = ground - 18 - hop;
+                graphics.fill(x - 4, ground, x + 16, ground + 4, 0xFF5B4A6E);
+                float falling = out[i] <= 1f ? (p - (out[i] - 0.09f)) / 0.09f : -1f;
+                if (falling > 0f && falling < 1f) {
+                    int my = (int) (-20 + falling * (y + 20));
+                    int mx = x + (int) ((1 - falling) * 60);
+                    graphics.fill(mx + 8, my - 10, mx + 14, my - 4, 0xFFFFD000);
+                    graphics.fill(mx + 4, my - 6, mx + 12, my + 2, 0xFFFF8A1E);
+                    graphics.fill(mx - 2, my, mx + 10, my + 12, 0xFF8A4B2A);
+                }
+                if (gone > 0 && gone < 0.7f) { // explosion
+                    int r = (int) (gone * 34);
+                    for (int k = 0; k < 10; k++) {
+                        int ex = x + 6 + (int) (Math.cos(k * 0.628) * r);
+                        int ey = y + 10 + (int) (Math.sin(k * 0.628) * r);
+                        graphics.fill(ex - 2, ey - 2, ex + 3, ey + 3, k % 2 == 0 ? 0xFFFFD000 : 0xFFFF6A00);
+                    }
+                }
             }
 
-            boolean visible = mode == 5 ? gone < 0.6f : y < height;
+            boolean visible = mode == 5 ? gone < 0.6f : mode == 8 ? gone == 0 : y < height;
             if (visible) {
                 // A small body in the player's colour, with legs.
                 int kick = gone > 0 || (p > 0 && p < 1f) ? (int) (time / 100 % 2) * 2 : 0;
@@ -897,8 +1073,12 @@ class GameScreen extends Screen {
             }
         }
         if (p > 0f && p < 1f) {
-            centered(graphics, alive + " still standing", width / 2, 17, 0xFFFFD700);
-            if (!fallen.isEmpty()) centered(graphics, fallen + " is out!", width / 2, 28, 0xFFFF6B6B);
+            centered(graphics, alive + " still standing", width / 2, 36, 0xFFFFFFFF);
+            if (lastAlive > alive && !fallen.isEmpty()) {
+                say(fallen + " is out!");
+                sound(1f, 0.6f);
+            }
+            lastAlive = alive;
         }
     }
 
@@ -935,6 +1115,8 @@ class GameScreen extends Screen {
         if (winner != null && !announced) {
             announced = true;
             mod.announce(winner);
+            sound(1f, 1.2f);
+            sound(1f, 1.6f);
         }
     }
 
