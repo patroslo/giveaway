@@ -400,7 +400,8 @@ class Heads {
     private static final Map<String, ItemStack> CACHE = new HashMap<>();
 
     static void draw(GuiGraphicsExtractor graphics, String skin, float x, float y, float scale) {
-        ItemStack head = CACHE.computeIfAbsent(skin, name -> {
+        // Dot names are not Java accounts, so they get the default skin.
+        ItemStack head = CACHE.computeIfAbsent(skin.startsWith(".") ? "Steve" : skin, name -> {
             ItemStack stack = new ItemStack(Items.PLAYER_HEAD);
             stack.set(DataComponents.PROFILE, ResolvableProfile.createUnresolved(name));
             return stack;

@@ -208,7 +208,8 @@ public class TwitchGiveaway implements ClientModInitializer {
 
         // Viewers must type "!join SomeName". A plain "!join" does not count.
         String last = p[p.length - 1].replace("@", "");
-        if (!last.matches("[A-Za-z0-9_]{1,16}")) return;
+        // A leading dot is how many servers mark Bedrock players.
+        if (!last.matches("[.]?[A-Za-z0-9_]{1,16}")) return;
         String name = last;
         if (entries.stream().anyMatch(name::equalsIgnoreCase)) return; // name already taken
 
