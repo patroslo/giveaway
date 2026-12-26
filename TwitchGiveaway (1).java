@@ -12,6 +12,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
 
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -39,7 +40,9 @@ public class TwitchGiveaway implements ClientModInitializer {
     int tab; // menu page
     final Auction auction = new Auction();
     final Layout layout = new Layout();
+    final TikTok tiktok = new TikTok(this::onChat);
     String auctionSeconds = "60";
+    String minimumBid = "";
     private GameScreen pending;
 
     private final Random random = new Random();
@@ -192,12 +195,12 @@ public class TwitchGiveaway implements ClientModInitializer {
     void announce(String winner) {
         winnerText = winner;
         String user = twitchNames.getOrDefault(winner, winner);
-        String who = user.equalsIgnoreCase(winner) ? winner : winner + " (Twitch: " + user + ")";
+        String who = user.equalsIgnoreCase(winner) ? winner : winner + " (chat: " + user + ")";
         say("*** WINNER: " + who + " ***", ChatFormatting.GOLD);
         overlay("WINNER: " + winner);
     }
 
-    private void onChat(String user, String text) {
+    void onChat(String user, String text) {
         if (endsAt > 0 && System.currentTimeMillis() >= endsAt) close();
         String[] p = text.trim().split("\\s+");
         if (!open || p.length < 2 || !p[0].equalsIgnoreCase("!join")) return;
@@ -301,8 +304,26 @@ class Auction {
     long endsAt;
     final Map<String, Double> paid = new HashMap<>();
     String result = "";
+    double minimum;
+    String winner; // set when the auction ends, for the animation
+    double winningSum;
+    long wonAt;
+
+    // Reads "500k", "100m", "1.5b" or a plain number. Anything else is 0.
+    static double amount(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$?([0-9][0-9.]*)([kmbt]?)")
+                .matcher(text.trim().replace(",", "").toLowerCase(Locale.ROOT));
+        if (!m.matches()) return 0;
+        try {
+            int power = m.group(2).isEmpty() ? 0 : "kmbt".indexOf(m.group(2)) + 1;
+            return Double.parseDouble(m.group(1)) * Math.pow(1000, power);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
 
     void start(int seconds) {
+        winner = null;
         paid.clear();
         result = "";
         running = true;
@@ -319,9 +340,10 @@ class Auction {
     }
 
     void read(String line) {
-        if (!running || System.currentTimeMillis() >= endsAt) return;
         java.util.regex.Matcher m = PAID.matcher(line);
         if (!m.matches()) return;
+        ding = 1; // every payment makes a sound, with or without an auction
+        if (!running || System.currentTimeMillis() >= endsAt) return;
         double amount;
         try {
             amount = Double.parseDouble(m.group(2).replace(",", ""));
@@ -334,12 +356,14 @@ class Auction {
         if (unit.equals("b")) amount *= 1e9;
         if (unit.equals("t")) amount *= 1e12;
         paid.merge(m.group(1), amount, Double::sum);
-        endsAt += 5000;
+        // Only bidders who have reached the minimum add time.
+        if (paid.get(m.group(1)) >= minimum) endsAt += 5000;
     }
 
     // Highest total first.
     List<Map.Entry<String, Double>> top() {
         List<Map.Entry<String, Double>> list = new ArrayList<>(paid.entrySet());
+        list.removeIf(entry -> entry.getValue() < minimum);
         list.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
         return list;
     }
@@ -355,15 +379,110 @@ class Auction {
         return "$" + n + units[u];
     }
 
+    private int ding; // counts ticks through the cha-ching
+
     void tick() {
+        var me = Minecraft.getInstance().player;
+        if (ding > 0 && me != null) {
+            if (ding == 1) me.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 1.3f);
+            if (ding == 4) me.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1f, 1.9f);
+            ding = ding >= 4 ? 0 : ding + 1;
+        }
         if (!running || System.currentTimeMillis() < endsAt) return;
         running = false;
         List<Map.Entry<String, Double>> list = top();
-        result = list.isEmpty() ? "No payments for the " + NAMES[item]
+        if (!list.isEmpty()) {
+            winner = list.get(0).getKey();
+            winningSum = list.get(0).getValue();
+            wonAt = System.currentTimeMillis();
+        }
+        result = list.isEmpty() ? "No valid bids for the " + NAMES[item]
                 : list.get(0).getKey() + " won the " + NAMES[item] + " with " + money(list.get(0).getValue());
         var player = Minecraft.getInstance().player;
         if (player != null) {
             player.sendSystemMessage(Component.literal("[Auction] " + result).withStyle(ChatFormatting.GOLD));
         }
+    }
+}
+
+// TikTok LIVE chat, passed on by the TikFinity desktop app running on this PC.
+class TikTok implements java.net.http.WebSocket.Listener {
+    private final java.util.function.BiConsumer<String, String> chat;
+    private final StringBuilder buffer = new StringBuilder();
+    private java.net.http.WebSocket socket;
+    volatile boolean connected;
+
+    TikTok(java.util.function.BiConsumer<String, String> chat) {
+        this.chat = chat;
+    }
+
+    void connect() {
+        disconnect();
+        java.net.http.HttpClient.newHttpClient().newWebSocketBuilder()
+                .buildAsync(java.net.URI.create("ws://127.0.0.1:21213/"), this)
+                .whenComplete((opened, error) -> Minecraft.getInstance().execute(() -> {
+                    if (error != null) {
+                        say("Could not reach TikFinity. Is the desktop app open?");
+                    } else {
+                        socket = opened;
+                        connected = true;
+                        say("Connected to TikFinity!");
+                    }
+                }));
+    }
+
+    void disconnect() {
+        if (socket != null) socket.abort();
+        socket = null;
+        connected = false;
+    }
+
+    @Override
+    public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket ws, CharSequence data, boolean last) {
+        buffer.append(data);
+        if (last) {
+            String message = buffer.toString();
+            buffer.setLength(0);
+            read(message);
+        }
+        ws.request(1);
+        return null;
+    }
+
+    private void read(String message) {
+        try {
+            var json = com.google.gson.JsonParser.parseString(message).getAsJsonObject();
+            if (!json.get("event").getAsString().equals("chat")) return;
+            var data = json.getAsJsonObject("data");
+            String user = data.get("uniqueId").getAsString() + " on TikTok";
+            String text = data.get("comment").getAsString();
+            Minecraft.getInstance().execute(() -> chat.accept(user, text));
+        } catch (RuntimeException ignored) {
+            // Not a chat message.
+        }
+    }
+
+    @Override
+    public java.util.concurrent.CompletionStage<?> onClose(java.net.http.WebSocket ws, int code, String reason) {
+        lost(ws);
+        return null;
+    }
+
+    @Override
+    public void onError(java.net.http.WebSocket ws, Throwable error) {
+        lost(ws);
+    }
+
+    private void lost(java.net.http.WebSocket ws) {
+        Minecraft.getInstance().execute(() -> {
+            if (ws != socket) return;
+            connected = false;
+            say("TikTok connection lost. Press Connect TikTok again.");
+        });
+    }
+
+    private static void say(String text) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendSystemMessage(Component.literal("[Giveaway] " + text));
     }
 }

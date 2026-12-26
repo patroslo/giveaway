@@ -30,12 +30,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GiveawayScreen extends Screen {
-    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Twitch", "Text"};
+    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Chat", "Text"};
     private static final int SIDE = 84;
     private static final int TEAL = 0xFF2EE6C5;
     private static final int GREY = 0xFF8B97AA;
     private final TwitchGiveaway mod;
     private Button mainButton;
+    private final List<int[]> glows = new ArrayList<>(); // button outlines
+    private final long opened = System.currentTimeMillis();
+    private float mark = -1; // sliding sidebar highlight
 
     public GiveawayScreen(TwitchGiveaway mod) {
         super(Component.literal("Twitch Giveaway"));
@@ -54,6 +57,7 @@ public class GiveawayScreen extends Screen {
     @Override
     protected void init() {
         mainButton = null;
+        glows.clear();
         int x = left();
         int y = py();
         int w = wide();
@@ -77,6 +81,8 @@ public class GiveawayScreen extends Screen {
                 else mod.startGiveaway(TwitchGiveaway.parseSeconds(seconds.getValue()));
             }).bounds(x, y + 166, w - 66, 24).build();
             addRenderableWidget(mainButton);
+            glows.add(new int[] {x, y + 166, w - 66, 24});
+            glows.add(new int[] {x + w - 60, y + 166, 60, 24});
             addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> mod.cancel())
                     .bounds(x + w - 60, y + 166, 60, 24).build());
         } else if (mod.tab == 1) {
@@ -98,11 +104,14 @@ public class GiveawayScreen extends Screen {
                     rebuildWidgets();
                 });
             }
-            EditBox seconds = field(x, y + 120, 60, 5, mod.auctionSeconds, text -> mod.auctionSeconds = text);
-            button("Start auction", x + 66, y + 120, 110, () -> {
-                if (!mod.auction.running) mod.auction.start(TwitchGiveaway.parseSeconds(seconds.getValue()));
+            EditBox seconds = field(x, y + 110, 90, 5, mod.auctionSeconds, text -> mod.auctionSeconds = text);
+            field(x + 100, y + 110, 110, 15, mod.minimumBid, text -> mod.minimumBid = text);
+            button("Start auction", x, y + 134, 120, () -> {
+                if (mod.auction.running) return;
+                mod.auction.minimum = Auction.amount(mod.minimumBid);
+                mod.auction.start(TwitchGiveaway.parseSeconds(seconds.getValue()));
             });
-            button("Stop", x + 182, y + 120, 60, mod.auction::stop);
+            button("Stop", x + 126, y + 134, 60, mod.auction::stop);
         } else if (mod.tab == 3) {
             button("Clear all entries", x, height - 26, 120, mod::cancel);
         } else if (mod.tab == 5) {
@@ -131,6 +140,8 @@ public class GiveawayScreen extends Screen {
             field(x, y + 52, w, 25, mod.channelText, text -> mod.channelText = text);
             button("Connect", x, y + 80, 90, () -> mod.connect(mod.channelText));
             button("Disconnect", x + 96, y + 80, 90, mod::disconnect);
+            button("Connect TikTok", x, y + 140, 120, mod.tiktok::connect);
+            button("Disconnect TikTok", x + 126, y + 140, 120, mod.tiktok::disconnect);
         }
     }
 
@@ -152,7 +163,33 @@ public class GiveawayScreen extends Screen {
     }
 
     private void button(String label, int x, int y, int w, Runnable action) {
+        glows.add(new int[] {x, y, w, 20});
         addRenderableWidget(Button.builder(Component.literal(label), b -> action.run()).bounds(x, y, w, 20).build());
+    }
+
+    private static int rainbow(long t) {
+        double a = t / 500.0;
+        int r = (int) (160 + 95 * Math.sin(a));
+        int g = (int) (160 + 95 * Math.sin(a + 2.09));
+        int b = (int) (160 + 95 * Math.sin(a + 4.19));
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int mix(int a, int b, float amount) {
+        int out = 0xFF000000;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int from = (a >> shift) & 255;
+            int to = (b >> shift) & 255;
+            out |= (int) (from + (to - from) * amount) << shift;
+        }
+        return out;
+    }
+
+    private static void outline(GuiGraphicsExtractor g, int x, int y, int w, int h, int colour) {
+        g.fill(x, y, x + w, y + 1, colour);
+        g.fill(x, y + h - 1, x + w, y + h, colour);
+        g.fill(x, y, x + 1, y + h, colour);
+        g.fill(x + w - 1, y, x + w, y + h, colour);
     }
 
     private Component mainLabel() {
@@ -165,15 +202,62 @@ public class GiveawayScreen extends Screen {
         int x = left();
         int y = py();
         int w = wide();
-        graphics.fill(0, 0, width, height, 0xF80D1117);
-        graphics.fill(px(), y, px() + SIDE, height, 0xFF151B24);
+        long t = System.currentTimeMillis();
+        int theme = GameScreen.THEME[mod.mode] & 0xFFFFFF;
+        for (int i = 0; i < 24; i++) { // gradient that fades into the game colour
+            int top = i * height / 24;
+            graphics.fill(0, top, width, (i + 1) * height / 24, mix(0xFF0B0E17, 0xFF000000 | theme, i / 80f));
+        }
+        for (int gx = (int) (t / 60 % 24); gx < width; gx += 24) { // moving grid
+            graphics.fill(gx, 0, gx + 1, height, 0x10FFFFFF);
+        }
+        for (int i = 0; i < 45; i++) { // floating sparks
+            int sx = (int) ((i * 83 + Math.sin(t / 900.0 + i) * 20 + width) % Math.max(1, width));
+            int sy = height - (int) ((t / (18 + i % 11) + i * 61) % Math.max(1, height));
+            int size = 1 + i % 3 / 2;
+            graphics.fill(sx, sy, sx + size, sy + size, 0x70000000 | (rainbow(t + i * 300L) & 0xFFFFFF));
+        }
+        graphics.fill(px(), y, px() + SIDE, height, 0xC0111622);
+        float target = y + 30 + mod.tab * 24;
+        mark = mark < 0 ? target : mark + (target - mark) * 0.25f;
+        graphics.fill(3, (int) mark - 2, SIDE - 3, (int) mark + 22, 0x902EE6C5);
         graphics.fill(px() + SIDE, y + 20, width, y + 21, 0xFF2A3342);
-        graphics.fill(px() + 1, y + 30 + mod.tab * 24, px() + 4, y + 50 + mod.tab * 24, TEAL);
 
         if (mainButton != null) mainButton.setMessage(mainLabel());
         super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-        graphics.text(font, "DECK", px() + 8, y + 7, TEAL, true);
+        // Rainbow wave title.
+        String logo = "GIVEAWAY";
+        int lx = 8;
+        for (int i = 0; i < logo.length(); i++) {
+            String letter = logo.substring(i, i + 1);
+            int wave = (int) Math.round(Math.sin(t / 180.0 - i * 0.7) * 2);
+            graphics.text(font, letter, lx, y + 7 + wave, rainbow(t + i * 180L), true);
+            lx += font.width(letter) + 1;
+        }
+        int shine = (int) (t / 4 % (width + 200)) - 100; // light sweeping across the top
+        for (int i = 0; i < 20; i++) {
+            graphics.fill(SIDE + shine + i * 2, y + 20, SIDE + shine + i * 2 + 2, y + 22, rainbow(t + i * 90L));
+        }
+        for (int[] b : glows) { // outlines that light up under the mouse
+            boolean hover = mouseX >= b[0] && mouseX < b[0] + b[2] && mouseY >= b[1] && mouseY < b[1] + b[3];
+            int colour = hover ? rainbow(t) : 0x602EE6C5;
+            int grow = hover ? 1 : 0;
+            outline(graphics, b[0] - grow, b[1] - grow, b[2] + grow * 2, b[3] + grow * 2, colour);
+        }
+        // Two lights chasing each other around the screen edge.
+        outline(graphics, 0, 0, width, height, 0xFF000000 | theme);
+        int round = 2 * (width + height);
+        for (int i = 0; i < 60; i++) {
+            for (int half = 0; half < 2; half++) {
+                int d = (int) ((t / 3 + half * round / 2 - i * 3) % round + round) % round;
+                int ex = d < width ? d : d < width + height ? width - 2 : d < 2 * width + height ? 2 * width + height - d : 0;
+                int ey = d < width ? 0 : d < width + height ? d - width : d < 2 * width + height ? height - 2 : round - d;
+                graphics.fill(ex, ey, ex + 3, ey + 2, ((255 - i * 4) << 24) | (rainbow(t + half * 1500L) & 0xFFFFFF));
+            }
+        }
+        float fade = 1f - Math.min(1f, (t - opened) / 250f); // fade in when opened
+        if (fade > 0) graphics.fill(0, 0, width, height, (int) (fade * 255) << 24);
         graphics.text(font, TABS[mod.tab], x, y + 7, 0xFFFFFFFF, true);
         String link = mod.connected ? "Twitch connected" : "Twitch off";
         graphics.text(font, link, width - 8 - font.width(link), y + 7, mod.connected ? TEAL : 0xFFFF6B6B, false);
@@ -208,11 +292,12 @@ public class GiveawayScreen extends Screen {
                 Art.item(graphics, Auction.ITEMS[i], ix + column() / 2 - 19, y + 28, 2f);
                 graphics.text(font, Auction.NAMES[i], ix + column() / 2 - 3 - font.width(Auction.NAMES[i]) / 2, y + 62, 0xFFFFFFFF, false);
             }
-            graphics.text(font, "Start time (seconds)", x, y + 108, GREY, false);
-            graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 146, TEAL, false);
-            graphics.text(font, "The highest total paid wins.", x, y + 158, GREY, false);
+            graphics.text(font, "Seconds", x, y + 99, GREY, false);
+            graphics.text(font, "Minimum bid (like 100m)", x + 100, y + 99, GREY, false);
+            graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 160, TEAL, false);
+            graphics.text(font, "The highest total paid wins.", x, y + 172, GREY, false);
             String state = mod.auction.running ? "Running: " + mod.auction.secondsLeft() + "s left" : mod.auction.result;
-            graphics.text(font, font.plainSubstrByWidth(state, w), x, y + 176, 0xFFFFD700, true);
+            graphics.text(font, font.plainSubstrByWidth(state, w), x, y + 188, 0xFFFFD700, true);
         } else if (mod.tab == 3) {
             graphics.text(font, mod.entries.size() + " joined", x, y + 26, TEAL, true);
             List<String> names = new ArrayList<>(mod.entries);
@@ -233,6 +318,9 @@ public class GiveawayScreen extends Screen {
         } else {
             graphics.text(font, "Your Twitch channel name", x, y + 38, GREY, false);
             graphics.text(font, "No password or token is needed.", x, y + 108, GREY, false);
+            graphics.text(font, mod.tiktok.connected ? "TikTok: connected" : "TikTok: not connected",
+                    x, y + 128, mod.tiktok.connected ? TEAL : 0xFFFF6B6B, false);
+            graphics.text(font, "Open TikFinity and connect your TikTok first.", x, y + 168, GREY, false);
         }
     }
 
@@ -344,12 +432,55 @@ class Hud {
         drawAuction(graphics, mod.auction);
         graphics.pose().popMatrix();
 
+        drawWinner(graphics, mod.auction);
+
         for (Layout.Text text : layout.texts) {
             if (text.value.isEmpty()) continue;
             int x = Layout.place(text.x, w, font.width(text.value) + 4);
             int y = Layout.place(text.y, h, 12);
             graphics.text(font, text.value, x + 2, y + 2, Layout.COLOURS[text.colour], true);
         }
+    }
+
+    // Shown over the game for 10 seconds, without taking away your controls.
+    static void drawWinner(GuiGraphicsExtractor graphics, Auction auction) {
+        if (auction.winner == null) return;
+        long t = System.currentTimeMillis() - auction.wonAt;
+        if (t > 10000) return;
+        var font = Minecraft.getInstance().font;
+        int w = graphics.guiWidth();
+        int h = graphics.guiHeight();
+        int cx = w / 2;
+        int cy = h / 2;
+
+        for (int i = 0; i < 90; i++) { // falling confetti
+            int x = (i * 97) % Math.max(1, w);
+            int y = (int) ((t / (6 + i % 7) + i * 53) % Math.max(1, h));
+            graphics.fill(x, y, x + 3, y + 5, Layout.COLOURS[1 + i % 6]);
+        }
+
+        // The card pops out with a little bounce.
+        float k = Math.min(1f, t / 600f);
+        float zoom = 1f + 2.70158f * (float) Math.pow(k - 1, 3) + 1.70158f * (float) Math.pow(k - 1, 2);
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(cx, cy);
+        graphics.pose().scale(Math.max(0.01f, zoom));
+        int glow = t / 250 % 2 == 0 ? 0xFFFFD700 : 0xFF2EE6C5;
+        graphics.fill(-102, -62, 102, 62, glow);
+        graphics.fill(-99, -59, 99, 59, 0xF5101520);
+        String title = "SOLD!";
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(-font.width(title), -52);
+        graphics.pose().scale(2f);
+        graphics.text(font, title, 0, 0, 0xFFFFD700, true);
+        graphics.pose().popMatrix();
+        int bob = (int) (Math.sin(t / 200.0) * 3);
+        Heads.draw(graphics, auction.winner, -48, -28 + bob, 2.5f);
+        Art.item(graphics, Auction.ITEMS[auction.item], 8, -28 - bob, 2.5f);
+        graphics.text(font, auction.winner, -font.width(auction.winner) / 2, 20, 0xFFFFFFFF, true);
+        String line = Auction.NAMES[auction.item] + " for " + Auction.money(auction.winningSum);
+        graphics.text(font, line, -font.width(line) / 2, 36, 0xFF55FF55, true);
+        graphics.pose().popMatrix();
     }
 
     static void drawAuction(GuiGraphicsExtractor graphics, Auction auction) {
@@ -363,7 +494,7 @@ class Hud {
         Art.item(graphics, Auction.ITEMS[auction.item], x + 5, 8, 1.5f);
         graphics.text(font, Auction.NAMES[auction.item] + " AUCTION", x + 34, 9, 0xFFFFD700, true);
         graphics.text(font, auction.secondsLeft() + "s left  (+5s per pay)", x + 34, 21, 0xFFFFFFFF, true);
-        if (shown == 0) graphics.text(font, "Pay me to bid!", x + 34, 40, 0xFF55FF55, true);
+        if (shown == 0) graphics.text(font, auction.minimum > 0 ? "Min bid " + Auction.money(auction.minimum) : "Pay me to bid!", x + 34, 40, 0xFF55FF55, true);
         for (int i = 0; i < shown; i++) {
             String name = top.get(i).getKey();
             int y = 36 + i * 18;
@@ -386,7 +517,7 @@ class Hud {
         String head = mod.prizeText.isEmpty() ? "Giveaway" : font.plainSubstrByWidth(mod.prizeText, 70);
         String time = mod.secondsLeft() > 0 ? mod.secondsLeft() + "s" : "open";
         graphics.text(font, head + " " + time + " (" + names.size() + ")", x + 4, 9, 0xFFFFD700, true);
-        graphics.text(font, "Type in Twitch chat:", x + 4, 21, 0xFFAAAAAA, true);
+        graphics.text(font, "Type in live chat:", x + 4, 21, 0xFFAAAAAA, true);
         graphics.text(font, "!join YourName", x + 4, 31, 0xFF55FF55, true);
         for (int i = 0; i < shown; i++) {
             String name = names.get(i);
