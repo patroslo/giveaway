@@ -98,11 +98,14 @@ public class GiveawayScreen extends Screen {
                     rebuildWidgets();
                 });
             }
-            EditBox seconds = field(x, y + 120, 60, 5, mod.auctionSeconds, text -> mod.auctionSeconds = text);
-            button("Start auction", x + 66, y + 120, 110, () -> {
-                if (!mod.auction.running) mod.auction.start(TwitchGiveaway.parseSeconds(seconds.getValue()));
+            EditBox seconds = field(x, y + 110, 90, 5, mod.auctionSeconds, text -> mod.auctionSeconds = text);
+            field(x + 100, y + 110, 110, 15, mod.minimumBid, text -> mod.minimumBid = text);
+            button("Start auction", x, y + 134, 120, () -> {
+                if (mod.auction.running) return;
+                mod.auction.minimum = Auction.amount(mod.minimumBid);
+                mod.auction.start(TwitchGiveaway.parseSeconds(seconds.getValue()));
             });
-            button("Stop", x + 182, y + 120, 60, mod.auction::stop);
+            button("Stop", x + 126, y + 134, 60, mod.auction::stop);
         } else if (mod.tab == 3) {
             button("Clear all entries", x, height - 26, 120, mod::cancel);
         } else if (mod.tab == 5) {
@@ -208,11 +211,12 @@ public class GiveawayScreen extends Screen {
                 Art.item(graphics, Auction.ITEMS[i], ix + column() / 2 - 19, y + 28, 2f);
                 graphics.text(font, Auction.NAMES[i], ix + column() / 2 - 3 - font.width(Auction.NAMES[i]) / 2, y + 62, 0xFFFFFFFF, false);
             }
-            graphics.text(font, "Start time (seconds)", x, y + 108, GREY, false);
-            graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 146, TEAL, false);
-            graphics.text(font, "The highest total paid wins.", x, y + 158, GREY, false);
+            graphics.text(font, "Seconds", x, y + 99, GREY, false);
+            graphics.text(font, "Minimum bid (like 100m)", x + 100, y + 99, GREY, false);
+            graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 160, TEAL, false);
+            graphics.text(font, "The highest total paid wins.", x, y + 172, GREY, false);
             String state = mod.auction.running ? "Running: " + mod.auction.secondsLeft() + "s left" : mod.auction.result;
-            graphics.text(font, font.plainSubstrByWidth(state, w), x, y + 176, 0xFFFFD700, true);
+            graphics.text(font, font.plainSubstrByWidth(state, w), x, y + 188, 0xFFFFD700, true);
         } else if (mod.tab == 3) {
             graphics.text(font, mod.entries.size() + " joined", x, y + 26, TEAL, true);
             List<String> names = new ArrayList<>(mod.entries);
@@ -344,12 +348,55 @@ class Hud {
         drawAuction(graphics, mod.auction);
         graphics.pose().popMatrix();
 
+        drawWinner(graphics, mod.auction);
+
         for (Layout.Text text : layout.texts) {
             if (text.value.isEmpty()) continue;
             int x = Layout.place(text.x, w, font.width(text.value) + 4);
             int y = Layout.place(text.y, h, 12);
             graphics.text(font, text.value, x + 2, y + 2, Layout.COLOURS[text.colour], true);
         }
+    }
+
+    // Shown over the game for 10 seconds, without taking away your controls.
+    static void drawWinner(GuiGraphicsExtractor graphics, Auction auction) {
+        if (auction.winner == null) return;
+        long t = System.currentTimeMillis() - auction.wonAt;
+        if (t > 10000) return;
+        var font = Minecraft.getInstance().font;
+        int w = graphics.guiWidth();
+        int h = graphics.guiHeight();
+        int cx = w / 2;
+        int cy = h / 2;
+
+        for (int i = 0; i < 90; i++) { // falling confetti
+            int x = (i * 97) % Math.max(1, w);
+            int y = (int) ((t / (6 + i % 7) + i * 53) % Math.max(1, h));
+            graphics.fill(x, y, x + 3, y + 5, Layout.COLOURS[1 + i % 6]);
+        }
+
+        // The card pops out with a little bounce.
+        float k = Math.min(1f, t / 600f);
+        float zoom = 1f + 2.70158f * (float) Math.pow(k - 1, 3) + 1.70158f * (float) Math.pow(k - 1, 2);
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(cx, cy);
+        graphics.pose().scale(Math.max(0.01f, zoom));
+        int glow = t / 250 % 2 == 0 ? 0xFFFFD700 : 0xFF2EE6C5;
+        graphics.fill(-102, -62, 102, 62, glow);
+        graphics.fill(-99, -59, 99, 59, 0xF5101520);
+        String title = "SOLD!";
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(-font.width(title), -52);
+        graphics.pose().scale(2f);
+        graphics.text(font, title, 0, 0, 0xFFFFD700, true);
+        graphics.pose().popMatrix();
+        int bob = (int) (Math.sin(t / 200.0) * 3);
+        Heads.draw(graphics, auction.winner, -48, -28 + bob, 2.5f);
+        Art.item(graphics, Auction.ITEMS[auction.item], 8, -28 - bob, 2.5f);
+        graphics.text(font, auction.winner, -font.width(auction.winner) / 2, 20, 0xFFFFFFFF, true);
+        String line = Auction.NAMES[auction.item] + " for " + Auction.money(auction.winningSum);
+        graphics.text(font, line, -font.width(line) / 2, 36, 0xFF55FF55, true);
+        graphics.pose().popMatrix();
     }
 
     static void drawAuction(GuiGraphicsExtractor graphics, Auction auction) {
@@ -363,7 +410,7 @@ class Hud {
         Art.item(graphics, Auction.ITEMS[auction.item], x + 5, 8, 1.5f);
         graphics.text(font, Auction.NAMES[auction.item] + " AUCTION", x + 34, 9, 0xFFFFD700, true);
         graphics.text(font, auction.secondsLeft() + "s left  (+5s per pay)", x + 34, 21, 0xFFFFFFFF, true);
-        if (shown == 0) graphics.text(font, "Pay me to bid!", x + 34, 40, 0xFF55FF55, true);
+        if (shown == 0) graphics.text(font, auction.minimum > 0 ? "Min bid " + Auction.money(auction.minimum) : "Pay me to bid!", x + 34, 40, 0xFF55FF55, true);
         for (int i = 0; i < shown; i++) {
             String name = top.get(i).getKey();
             int y = 36 + i * 18;

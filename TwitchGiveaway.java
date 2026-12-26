@@ -40,6 +40,7 @@ public class TwitchGiveaway implements ClientModInitializer {
     final Auction auction = new Auction();
     final Layout layout = new Layout();
     String auctionSeconds = "60";
+    String minimumBid = "";
     private GameScreen pending;
 
     private final Random random = new Random();
@@ -301,8 +302,26 @@ class Auction {
     long endsAt;
     final Map<String, Double> paid = new HashMap<>();
     String result = "";
+    double minimum;
+    String winner; // set when the auction ends, for the animation
+    double winningSum;
+    long wonAt;
+
+    // Reads "500k", "100m", "1.5b" or a plain number. Anything else is 0.
+    static double amount(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$?([0-9][0-9.]*)([kmbt]?)")
+                .matcher(text.trim().replace(",", "").toLowerCase(Locale.ROOT));
+        if (!m.matches()) return 0;
+        try {
+            int power = m.group(2).isEmpty() ? 0 : "kmbt".indexOf(m.group(2)) + 1;
+            return Double.parseDouble(m.group(1)) * Math.pow(1000, power);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
 
     void start(int seconds) {
+        winner = null;
         paid.clear();
         result = "";
         running = true;
@@ -334,12 +353,14 @@ class Auction {
         if (unit.equals("b")) amount *= 1e9;
         if (unit.equals("t")) amount *= 1e12;
         paid.merge(m.group(1), amount, Double::sum);
-        endsAt += 5000;
+        // Only bidders who have reached the minimum add time.
+        if (paid.get(m.group(1)) >= minimum) endsAt += 5000;
     }
 
     // Highest total first.
     List<Map.Entry<String, Double>> top() {
         List<Map.Entry<String, Double>> list = new ArrayList<>(paid.entrySet());
+        list.removeIf(entry -> entry.getValue() < minimum);
         list.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
         return list;
     }
@@ -359,7 +380,12 @@ class Auction {
         if (!running || System.currentTimeMillis() < endsAt) return;
         running = false;
         List<Map.Entry<String, Double>> list = top();
-        result = list.isEmpty() ? "No payments for the " + NAMES[item]
+        if (!list.isEmpty()) {
+            winner = list.get(0).getKey();
+            winningSum = list.get(0).getValue();
+            wonAt = System.currentTimeMillis();
+        }
+        result = list.isEmpty() ? "No valid bids for the " + NAMES[item]
                 : list.get(0).getKey() + " won the " + NAMES[item] + " with " + money(list.get(0).getValue());
         var player = Minecraft.getInstance().player;
         if (player != null) {
