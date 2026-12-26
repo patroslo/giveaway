@@ -16,14 +16,22 @@ import java.util.Map;
 import java.util.Random;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.input.MouseButtonEvent;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
 import java.util.ArrayList;
 import java.util.List;
 
 public class GiveawayScreen extends Screen {
-    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Twitch"};
-    private static final int W = 340;
-    private static final int H = 220;
-    private static final int SIDE = 70;
+    private static final String[] TABS = {"Host", "Games", "Auction", "Players", "Twitch", "Text"};
+    private static final int SIDE = 84;
     private static final int TEAL = 0xFF2EE6C5;
     private static final int GREY = 0xFF8B97AA;
     private final TwitchGiveaway mod;
@@ -34,10 +42,14 @@ public class GiveawayScreen extends Screen {
         this.mod = mod;
     }
 
-    private int px() { return (width - W) / 2; }
-    private int py() { return Math.max(0, (height - H) / 2); }
+    private int px() { return 0; }
+    private int py() { return 0; }
     private int left() { return px() + SIDE + 8; }
-    private int wide() { return W - SIDE - 16; }
+    private int wide() { return width - SIDE - 16; }
+    private int column() { return wide() / 3; }
+    private int rowHeight() { return (height - 46) / 2; }
+    // How much the game pictures can grow and still fit.
+    private float zoom() { return Math.min((column() - 6) / 80f, (rowHeight() - 28) / 44f); }
 
     @Override
     protected void init() {
@@ -52,7 +64,7 @@ public class GiveawayScreen extends Screen {
                 rebuildWidgets();
             });
         }
-        button("Done", px() + 6, y + H - 26, SIDE - 12, this::onClose);
+        button("Done", px() + 6, height - 26, SIDE - 12, this::onClose);
 
         if (mod.tab == 0) {
             field(x, y + 100, w, 40, mod.prizeText, text -> mod.prizeText = text);
@@ -72,7 +84,7 @@ public class GiveawayScreen extends Screen {
                 int mode = i;
                 String name = GameScreen.MODES[i];
                 button(mod.mode == i ? "> " + name + " <" : name,
-                        x + (i % 3) * 86, y + 82 + (i / 3) * 80, 80, () -> {
+                        x + (i % 3) * column(), 40 + (i / 3) * rowHeight() + (int) (44 * zoom()), column() - 6, () -> {
                             mod.mode = mode;
                             rebuildWidgets();
                         });
@@ -80,7 +92,7 @@ public class GiveawayScreen extends Screen {
         } else if (mod.tab == 2) {
             for (int i = 0; i < Auction.ITEMS.length; i++) {
                 int item = i;
-                button(mod.auction.item == i ? "> Picked <" : "Pick", x + i * 86, y + 76, 80, () -> {
+                button(mod.auction.item == i ? "> Picked <" : "Pick", x + i * column(), y + 76, column() - 6, () -> {
                     if (mod.auction.running) return;
                     mod.auction.item = item;
                     rebuildWidgets();
@@ -92,12 +104,42 @@ public class GiveawayScreen extends Screen {
             });
             button("Stop", x + 182, y + 120, 60, mod.auction::stop);
         } else if (mod.tab == 3) {
-            button("Clear all entries", x, y + H - 26, 120, mod::cancel);
+            button("Clear all entries", x, height - 26, 120, mod::cancel);
+        } else if (mod.tab == 5) {
+            Layout layout = mod.layout;
+            button("+ New text", x, y + 26, 90, () -> {
+                if (layout.texts.size() < textRows()) {
+                    layout.texts.add(new Layout.Text(layout.texts.size()));
+                    rebuildWidgets();
+                }
+            });
+            button("Move HUDs", x + 96, y + 26, 90, () -> Minecraft.getInstance().gui.setScreen(new MoveScreen(mod)));
+            for (int i = 0; i < Math.min(layout.texts.size(), textRows()); i++) {
+                Layout.Text text = layout.texts.get(i);
+                int row = y + 52 + i * 24;
+                field(x, row, w - 100, 60, text.value, value -> text.value = value);
+                button(Layout.COLOUR_NAMES[text.colour], x + w - 96, row, 70, () -> {
+                    text.colour = (text.colour + 1) % Layout.COLOURS.length;
+                    rebuildWidgets();
+                });
+                button("X", x + w - 22, row, 22, () -> {
+                    layout.texts.remove(text);
+                    rebuildWidgets();
+                });
+            }
         } else {
             field(x, y + 52, w, 25, mod.channelText, text -> mod.channelText = text);
             button("Connect", x, y + 80, 90, () -> mod.connect(mod.channelText));
             button("Disconnect", x + 96, y + 80, 90, mod::disconnect);
         }
+    }
+
+    private int textRows() { return Math.max(1, Math.min(8, (height - 56) / 24)); }
+
+    @Override
+    public void removed() {
+        mod.layout.save();
+        super.removed();
     }
 
     private EditBox field(int x, int y, int w, int most, String value, java.util.function.Consumer<String> save) {
@@ -123,10 +165,9 @@ public class GiveawayScreen extends Screen {
         int x = left();
         int y = py();
         int w = wide();
-        graphics.fill(px() - 2, y - 1, px() + W + 2, y + H + 1, TEAL);
-        graphics.fill(px(), y, px() + W, y + H, 0xF80D1117);
-        graphics.fill(px(), y, px() + SIDE, y + H, 0xFF151B24);
-        graphics.fill(px() + SIDE, y + 20, px() + W, y + 21, 0xFF2A3342);
+        graphics.fill(0, 0, width, height, 0xF80D1117);
+        graphics.fill(px(), y, px() + SIDE, height, 0xFF151B24);
+        graphics.fill(px() + SIDE, y + 20, width, y + 21, 0xFF2A3342);
         graphics.fill(px() + 1, y + 30 + mod.tab * 24, px() + 4, y + 50 + mod.tab * 24, TEAL);
 
         if (mainButton != null) mainButton.setMessage(mainLabel());
@@ -135,7 +176,7 @@ public class GiveawayScreen extends Screen {
         graphics.text(font, "DECK", px() + 8, y + 7, TEAL, true);
         graphics.text(font, TABS[mod.tab], x, y + 7, 0xFFFFFFFF, true);
         String link = mod.connected ? "Twitch connected" : "Twitch off";
-        graphics.text(font, link, px() + W - 8 - font.width(link), y + 7, mod.connected ? TEAL : 0xFFFF6B6B, false);
+        graphics.text(font, link, width - 8 - font.width(link), y + 7, mod.connected ? TEAL : 0xFFFF6B6B, false);
 
         if (mod.tab == 0) {
             graphics.fill(x, y + 26, x + w, y + 86, 0xFF1A2230);
@@ -154,14 +195,18 @@ public class GiveawayScreen extends Screen {
         } else if (mod.tab == 1) {
             graphics.text(font, "Pick how the winner is revealed", x, y + 25, GREY, false);
             for (int i = 0; i < GameScreen.MODES.length; i++) {
-                Art.game(graphics, i, x + (i % 3) * 86, y + 36 + (i / 3) * 80);
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(x + (i % 3) * column() + (column() - 6 - 80 * zoom()) / 2, 37 + (i / 3) * rowHeight());
+                graphics.pose().scale(zoom());
+                Art.game(graphics, i, 0, 0);
+                graphics.pose().popMatrix();
             }
         } else if (mod.tab == 2) {
             for (int i = 0; i < Auction.ITEMS.length; i++) {
-                int ix = x + i * 86;
-                graphics.fill(ix, y + 26, ix + 80, y + 73, mod.auction.item == i ? 0xFF24503F : 0xFF1A2230);
-                Art.item(graphics, Auction.ITEMS[i], ix + 24, y + 28, 2f);
-                graphics.text(font, Auction.NAMES[i], ix + 40 - font.width(Auction.NAMES[i]) / 2, y + 62, 0xFFFFFFFF, false);
+                int ix = x + i * column();
+                graphics.fill(ix, y + 26, ix + column() - 6, y + 73, mod.auction.item == i ? 0xFF24503F : 0xFF1A2230);
+                Art.item(graphics, Auction.ITEMS[i], ix + column() / 2 - 19, y + 28, 2f);
+                graphics.text(font, Auction.NAMES[i], ix + column() / 2 - 3 - font.width(Auction.NAMES[i]) / 2, y + 62, 0xFFFFFFFF, false);
             }
             graphics.text(font, "Start time (seconds)", x, y + 108, GREY, false);
             graphics.text(font, "Each payment to you adds 5 seconds.", x, y + 146, TEAL, false);
@@ -171,13 +216,19 @@ public class GiveawayScreen extends Screen {
         } else if (mod.tab == 3) {
             graphics.text(font, mod.entries.size() + " joined", x, y + 26, TEAL, true);
             List<String> names = new ArrayList<>(mod.entries);
-            int first = Math.max(0, names.size() - 16);
+            int rows = Math.max(1, (height - 72) / 18);
+            int columns = Math.max(1, wide() / 110);
+            int first = Math.max(0, names.size() - rows * columns);
             for (int i = first; i < names.size(); i++) {
                 int n = i - first;
-                int nx = x + (n / 8) * 126;
-                int ny = y + 40 + (n % 8) * 18;
+                int nx = x + (n / rows) * 110;
+                int ny = y + 40 + (n % rows) * 18;
                 Heads.draw(graphics, names.get(i), nx, ny, 1f);
-                graphics.text(font, font.plainSubstrByWidth(names.get(i), 100), nx + 20, ny + 4, 0xFFFFFFFF, true);
+                graphics.text(font, font.plainSubstrByWidth(names.get(i), 86), nx + 20, ny + 4, 0xFFFFFFFF, true);
+            }
+        } else if (mod.tab == 5) {
+            if (mod.layout.texts.isEmpty()) {
+                graphics.text(font, "Press New text, type something, and it appears on screen.", x, y + 58, GREY, false);
             }
         } else {
             graphics.text(font, "Your Twitch channel name", x, y + 38, GREY, false);
@@ -276,6 +327,31 @@ class Heads {
 
 // Top-right countdown and the list of people who joined, newest first.
 class Hud {
+    static void drawAll(GuiGraphicsExtractor graphics, TwitchGiveaway mod) {
+        Layout layout = mod.layout;
+        var font = Minecraft.getInstance().font;
+        int w = graphics.guiWidth();
+        int h = graphics.guiHeight();
+
+        // Each panel is drawn at its usual spot, then shifted to where it was dragged.
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(Layout.place(layout.listX, w, 126) - (w - 130), Layout.place(layout.listY, h, 64) - 4);
+        draw(graphics, mod);
+        graphics.pose().popMatrix();
+
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(Layout.place(layout.auctionX, w, 160) - (w / 2 - 80), Layout.place(layout.auctionY, h, 58) - 4);
+        drawAuction(graphics, mod.auction);
+        graphics.pose().popMatrix();
+
+        for (Layout.Text text : layout.texts) {
+            if (text.value.isEmpty()) continue;
+            int x = Layout.place(text.x, w, font.width(text.value) + 4);
+            int y = Layout.place(text.y, h, 12);
+            graphics.text(font, text.value, x + 2, y + 2, Layout.COLOURS[text.colour], true);
+        }
+    }
+
     static void drawAuction(GuiGraphicsExtractor graphics, Auction auction) {
         if (!auction.running) return;
         var font = net.minecraft.client.Minecraft.getInstance().font;
@@ -304,7 +380,7 @@ class Hud {
         int x = graphics.guiWidth() - 130;
         List<String> names = new ArrayList<>(mod.entries);
         Collections.reverse(names);
-        int shown = Math.min(names.size(), Math.max(1, (graphics.guiHeight() - 85) / 18));
+        int shown = Math.min(names.size(), Math.max(1, (graphics.guiHeight() - 45 - Layout.place(mod.layout.listY, graphics.guiHeight(), 64)) / 18));
 
         graphics.fill(x, 4, x + 126, 46 + shown * 18, 0x90000000);
         String head = mod.prizeText.isEmpty() ? "Giveaway" : font.plainSubstrByWidth(mod.prizeText, 70);
@@ -723,6 +799,184 @@ class GameScreen extends Screen {
     public void removed() {
         reveal();
         super.removed();
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}
+
+// Where everything sits on screen. Positions are fractions, so they survive resizing.
+class Layout {
+    static final int[] COLOURS = {0xFFFFFFFF, 0xFFFFD700, 0xFF55FF55, 0xFF55DDFF, 0xFFFF5555, 0xFFFF77DD, 0xFFB98CFF};
+    static final String[] COLOUR_NAMES = {"White", "Gold", "Green", "Blue", "Red", "Pink", "Purple"};
+
+    static class Text {
+        String value = "";
+        int colour;
+        float x = 0.02f;
+        float y;
+
+        Text(int number) {
+            y = 0.3f + number * 0.07f;
+        }
+    }
+
+    float listX = 0.99f, listY = 0.02f, auctionX = 0.5f, auctionY = 0.02f;
+    final List<Text> texts = new ArrayList<>();
+
+    static int place(float fraction, int screen, int size) {
+        return Math.round(fraction * Math.max(0, screen - size));
+    }
+
+    private static Path file() {
+        return FabricLoader.getInstance().getConfigDir().resolve("twitchgiveaway.properties");
+    }
+
+    void save() {
+        Properties p = new Properties();
+        p.setProperty("list", listX + "," + listY);
+        p.setProperty("auction", auctionX + "," + auctionY);
+        for (int i = 0; i < texts.size(); i++) {
+            Text t = texts.get(i);
+            p.setProperty("text" + i, t.x + "," + t.y + "," + t.colour + "," + t.value);
+        }
+        try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
+            p.store(out, "Twitch Giveaway layout");
+        } catch (IOException ignored) {
+        }
+    }
+
+    void load() {
+        if (!Files.exists(file())) return;
+        Properties p = new Properties();
+        try (Reader in = Files.newBufferedReader(file(), StandardCharsets.UTF_8)) {
+            p.load(in);
+            String[] list = p.getProperty("list", "0.99,0.02").split(",");
+            listX = Float.parseFloat(list[0]);
+            listY = Float.parseFloat(list[1]);
+            String[] auction = p.getProperty("auction", "0.5,0.02").split(",");
+            auctionX = Float.parseFloat(auction[0]);
+            auctionY = Float.parseFloat(auction[1]);
+            for (int i = 0; p.getProperty("text" + i) != null; i++) {
+                String[] part = p.getProperty("text" + i).split(",", 4);
+                Text t = new Text(i);
+                t.x = Float.parseFloat(part[0]);
+                t.y = Float.parseFloat(part[1]);
+                t.colour = Integer.parseInt(part[2]) % COLOURS.length;
+                t.value = part[3];
+                texts.add(t);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // A damaged file just means default positions.
+        }
+    }
+}
+
+// Drag the panels and texts with the mouse.
+class MoveScreen extends Screen {
+    private final TwitchGiveaway mod;
+    private int held = -1; // 0 list, 1 auction, 2 and up texts
+    private double grabX, grabY;
+
+    MoveScreen(TwitchGiveaway mod) {
+        super(Component.literal("Move HUDs"));
+        this.mod = mod;
+    }
+
+    @Override
+    protected void init() {
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+                .bounds(width / 2 - 105, height - 26, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Reset panels"), b -> {
+            mod.layout.listX = 0.99f;
+            mod.layout.listY = 0.02f;
+            mod.layout.auctionX = 0.5f;
+            mod.layout.auctionY = 0.02f;
+        }).bounds(width / 2 + 5, height - 26, 100, 20).build());
+    }
+
+    // {x, y, width, height} of one draggable thing.
+    private int[] box(int i) {
+        Layout l = mod.layout;
+        float fx = l.listX, fy = l.listY;
+        int w = 126, h = 64;
+        if (i == 1) {
+            fx = l.auctionX;
+            fy = l.auctionY;
+            w = 160;
+            h = 58;
+        } else if (i > 1) {
+            Layout.Text t = l.texts.get(i - 2);
+            fx = t.x;
+            fy = t.y;
+            w = font.width(t.value.isEmpty() ? "(empty text)" : t.value) + 4;
+            h = 12;
+        }
+        return new int[] {Layout.place(fx, width, w), Layout.place(fy, height, h), w, h};
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        for (int i = mod.layout.texts.size() + 1; i >= 0; i--) {
+            int[] b = box(i);
+            if (event.x() >= b[0] && event.x() < b[0] + b[2] && event.y() >= b[1] && event.y() < b[1] + b[3]) {
+                held = i;
+                grabX = event.x() - b[0];
+                grabY = event.y() - b[1];
+                return true;
+            }
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (held < 0) return super.mouseDragged(event, dragX, dragY);
+        int[] b = box(held);
+        float fx = (float) Math.max(0, Math.min(1, (event.x() - grabX) / Math.max(1, width - b[2])));
+        float fy = (float) Math.max(0, Math.min(1, (event.y() - grabY) / Math.max(1, height - b[3])));
+        Layout l = mod.layout;
+        if (held == 0) {
+            l.listX = fx;
+            l.listY = fy;
+        } else if (held == 1) {
+            l.auctionX = fx;
+            l.auctionY = fy;
+        } else {
+            l.texts.get(held - 2).x = fx;
+            l.texts.get(held - 2).y = fy;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        held = -1;
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        graphics.fill(0, 0, width, height, 0x50000000);
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        for (int i = 0; i < mod.layout.texts.size() + 2; i++) {
+            int[] b = box(i);
+            graphics.fill(b[0], b[1], b[0] + b[2], b[1] + b[3], i == held ? 0xA02EE6C5 : 0x80151B24);
+            String label = i == 0 ? "Giveaway list" : i == 1 ? "Auction" : mod.layout.texts.get(i - 2).value;
+            if (label.isEmpty()) label = "(empty text)";
+            int colour = i > 1 ? Layout.COLOURS[mod.layout.texts.get(i - 2).colour] : 0xFFFFFFFF;
+            graphics.text(font, label, b[0] + 2, b[1] + 2, colour, true);
+        }
+        String help = "Drag things where you want them";
+        graphics.text(font, help, width / 2 - font.width(help) / 2, height - 40, 0xFF2EE6C5, true);
+    }
+
+    @Override
+    public void onClose() {
+        mod.layout.save();
+        Minecraft.getInstance().gui.setScreen(new GiveawayScreen(mod));
     }
 
     @Override

@@ -38,6 +38,7 @@ public class TwitchGiveaway implements ClientModInitializer {
     String prizeText = "";
     int tab; // menu page
     final Auction auction = new Auction();
+    final Layout layout = new Layout();
     String auctionSeconds = "60";
     private GameScreen pending;
 
@@ -66,10 +67,11 @@ public class TwitchGiveaway implements ClientModInitializer {
         });
 
         // Messages starting with .gw are handled here and never sent to the server.
+        layout.load();
+
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("twitchgiveaway", "joins"),
                 (graphics, delta) -> {
-                    Hud.draw(graphics, this);
-                    Hud.drawAuction(graphics, auction);
+                    Hud.drawAll(graphics, this);
                 });
 
         // Only server messages count, such as "markslo paid you $100M."
