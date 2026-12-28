@@ -595,9 +595,9 @@ class GameScreen extends Screen {
                 .bounds(width / 2 + 30, height - 26, 75, 20).build());
     }
 
-    // How many racers fit on this screen.
+    // How many racers are shown in one game.
     private int room() {
-        return Math.max(6, Math.min(16, (height - 62) / 13));
+        return 48;
     }
 
     private void begin() {
@@ -651,9 +651,25 @@ class GameScreen extends Screen {
         long time = Math.max(0, since - COUNTDOWN);
         float p = mod.mode == 0 ? (since >= COUNTDOWN ? 1f : 0f) : Math.min(1f, time / (float) LENGTH);
 
+        // With lots of players, draw on a bigger canvas and shrink it to fit.
+        int n = racers.size();
+        boolean racing = mod.mode == 1 || mod.mode == 2 || mod.mode == 6;
+        int columns = mod.mode != 5 && mod.mode != 7 && n > 8 ? (n + 1) / 2 : n;
+        float shrink = mod.mode == 0 ? 1f : racing
+                ? Math.min(1f, height / (40f + n * 13f))
+                : Math.min(1f, width / (columns * 34f + 20f));
+        int realWidth = width;
+        int realHeight = height;
+        width = (int) (width / shrink);
+        height = (int) (height / shrink);
+        graphics.pose().pushMatrix();
+        graphics.pose().scale(shrink);
         if (mod.mode == 1 || mod.mode == 2 || mod.mode == 6) race(graphics, p, since);
         else if (mod.mode == 7) climb(graphics, p, since);
         else if (mod.mode != 0) arena(graphics, p, time);
+        graphics.pose().popMatrix();
+        width = realWidth;
+        height = realHeight;
         if (mod.mode != 0) commentary(graphics, p);
         countdownSound(since);
 
